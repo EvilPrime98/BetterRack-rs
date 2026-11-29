@@ -1,4 +1,4 @@
-use std::cell::RefCell;
+use std::cell::{OnceCell, RefCell};
 use std::path::Path;
 use std::rc::{Rc, Weak};
 use std::sync::LazyLock;
@@ -8,10 +8,12 @@ use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use tokio::sync::oneshot;
 use webview2_com::Microsoft::Web::WebView2::Win32::*;
 use webview2_com::{
+    BrowserExtensionEnableCompletedHandler, CoreWebView2EnvironmentOptions,
     CreateCoreWebView2ControllerCompletedHandler, CreateCoreWebView2EnvironmentCompletedHandler,
     DownloadStartingEventHandler, FocusChangedEventHandler, HistoryChangedEventHandler,
     LaunchingExternalUriSchemeEventHandler, NavigationStartingEventHandler,
-    NewWindowRequestedEventHandler, ProcessFailedEventHandler, SourceChangedEventHandler,
+    NewWindowRequestedEventHandler, ProcessFailedEventHandler,
+    ProfileAddBrowserExtensionCompletedHandler, SourceChangedEventHandler,
     StateChangedEventHandler, take_pwstr,
 };
 use windows::Win32::Foundation::{E_POINTER, HWND, RECT};
@@ -21,20 +23,27 @@ use windows::core::{BOOL, HSTRING, Interface, PCWSTR, PWSTR};
 
 use super::{Event, Events, Frame};
 use crate::model::address;
+use crate::model::blocker::{self, Navigation};
 
-pub fn available() -> bool {
-    static AVAILABLE: LazyLock<bool> = LazyLock::new(|| {
+const OLDEST_RUNTIME: &str = "86.0.616.0";
+
+fn runtime_version() -> Option<&'static str> {
+    static VERSION: LazyLock<Option<String>> = LazyLock::new(|| {
         let mut version = PWSTR::null();
         // SAFETY: a null folder means the installed runtime; `version` receives an owned string.
         let found = unsafe {
             GetAvailableCoreWebView2BrowserVersionString(PCWSTR::null(), &mut version).is_ok()
         };
-        found && !take_pwstr(version).is_empty()
+        Some(take_pwstr(version)).filter(|v| found && !v.is_empty())
     });
-    *AVAILABLE
+    VERSION.as_deref()
 }
 
-pub fn create(window: &Window, profile: &Path, url: String, events: Events) -> Result<(), String> {
+pub fn available() -> bool {
+    runtime_version().is_some()
+}
+
+pub fn create(window: &Window, profile: &Path, events: Events) -> Result<(), String> {
     let parent = match HasWindowHandle::window_handle(window).map(|h| h.as_raw()) {
         Ok(RawWindowHandle::Win32(h)) => HWND(h.hwnd.get() as *mut _),
         _ => return Err("the window has no Win32 handle".into()),
@@ -47,7 +56,7 @@ pub fn create(window: &Window, profile: &Path, url: String, events: Events) -> R
                     let view = result
                         .and_then(|()| controller.ok_or_else(|| E_POINTER.into()))
                         // SAFETY: on the UI thread, with the controller just handed to us.
-                        .and_then(|c| unsafe { WebView::new(c, parent, &url, ready.clone()) });
+                        .and_then(|c| unsafe { WebView::new(c, parent, ready.clone()) });
                     let _ = ready.send(Event::Ready(view.map_err(|e| e.to_string())));
                     Ok(())
                 },
@@ -64,12 +73,19 @@ pub fn create(window: &Window, profile: &Path, url: String, events: Events) -> R
             Ok(())
         },
     ));
+    let options = CoreWebView2EnvironmentOptions::default();
+    // SAFETY: nothing else holds the options yet.
+    unsafe {
+        options.set_are_browser_extensions_enabled(true);
+        options.set_target_compatible_browser_version(OLDEST_RUNTIME.into());
+    }
+    let options = ICoreWebView2EnvironmentOptions::from(options);
     // SAFETY: every argument outlives the call; the handler is reference counted.
     unsafe {
         CreateCoreWebView2EnvironmentWithOptions(
             PCWSTR::null(),
             &HSTRING::from(profile),
-            None::<&ICoreWebView2EnvironmentOptions>,
+            &options,
             &on_environment,
         )
     }
@@ -84,17 +100,22 @@ fn text(
     Ok(take_pwstr(value))
 }
 
+struct Blocker {
+    extension: ICoreWebView2BrowserExtension,
+    id: String,
+}
+
 pub struct WebView {
     controller: ICoreWebView2Controller,
     core: ICoreWebView2,
     parent: HWND,
+    blocker: Rc<OnceCell<Blocker>>,
 }
 
 impl WebView {
     unsafe fn new(
         controller: ICoreWebView2Controller,
         parent: HWND,
-        url: &str,
         events: Events,
     ) -> windows::core::Result<Self> {
         unsafe {
@@ -108,9 +129,9 @@ impl WebView {
                 controller,
                 core,
                 parent,
+                blocker: Rc::default(),
             };
             view.listen(events)?;
-            view.navigate(url);
             Ok(view)
         }
     }
@@ -155,12 +176,29 @@ impl WebView {
                 &mut unused_token,
             )?;
 
+            let tx = events.clone();
+            let blocker = self.blocker.clone();
             self.core.add_NavigationStarting(
-                &NavigationStartingEventHandler::create(Box::new(|_, args| {
-                    if let Some(args) = args
-                        && !address::is_web_url(&text(|v| args.Uri(v))?)
-                    {
-                        args.SetCancel(true)?;
+                &NavigationStartingEventHandler::create(Box::new(move |core, args| {
+                    let Some(args) = args else {
+                        return Ok(());
+                    };
+                    let url = text(|v| args.Uri(v))?;
+                    let installed = blocker.get().map(|b| b.id.as_str());
+                    match blocker::navigation(&url, installed) {
+                        Navigation::Allow => {}
+                        Navigation::Cancel => args.SetCancel(true)?,
+                        Navigation::Blocked(url) => {
+                            args.SetCancel(true)?;
+                            if let Some(core) = core {
+                                let mut current = text(|v| core.Source(v))?;
+                                if current == "about:blank" {
+                                    current.clear();
+                                }
+                                let _ = tx.send(Event::Url(current));
+                                let _ = tx.send(Event::Blocked(url));
+                            }
+                        }
                     }
                     Ok(())
                 })),
@@ -242,6 +280,68 @@ impl WebView {
             )?;
         }
         Ok(())
+    }
+
+    pub async fn install_blocker(&self, folder: &Path, enabled: bool) -> Result<(), String> {
+        let manifest = std::fs::read_to_string(folder.join("manifest.json"))
+            .map_err(|e| format!("could not read the extension in {}: {e}", folder.display()))?;
+        let runtime = runtime_version().unwrap_or_default();
+        if let Some(needed) = blocker::newer_runtime_needed(&manifest, runtime) {
+            return Err(format!(
+                "it needs WebView2 runtime {needed} or newer, and {runtime} is installed"
+            ));
+        }
+        // SAFETY: a live web view, on the UI thread.
+        let profile = unsafe {
+            self.core
+                .cast::<ICoreWebView2_13>()
+                .and_then(|core| core.Profile())
+                .and_then(|profile| profile.cast::<ICoreWebView2Profile7>())
+        }
+        .map_err(|e| format!("the WebView2 runtime does not support extensions: {e}"))?;
+
+        let (tx, rx) = oneshot::channel();
+        let handler = ProfileAddBrowserExtensionCompletedHandler::create(Box::new(
+            move |result, extension: Option<ICoreWebView2BrowserExtension>| {
+                let added = result.and_then(|()| extension.ok_or_else(|| E_POINTER.into()));
+                let _ = tx.send(added);
+                Ok(())
+            },
+        ));
+        let failed = |e: windows::core::Error| format!("the extension could not be installed: {e}");
+        // SAFETY: as above; the handler is reference counted.
+        unsafe { profile.AddBrowserExtension(&HSTRING::from(folder), &handler) }.map_err(failed)?;
+        let extension = rx
+            .await
+            .map_err(|_| "the web view stopped".to_string())?
+            .map_err(failed)?;
+        // SAFETY: the extension just handed to us.
+        let id = text(|v| unsafe { extension.Id(v) }).map_err(failed)?;
+        let _ = self.blocker.set(Blocker { extension, id });
+        self.set_blocking(enabled).await
+    }
+
+    pub async fn set_blocking(&self, enabled: bool) -> Result<(), String> {
+        let Some(blocker) = self.blocker.get() else {
+            return Err("the extension is not installed".into());
+        };
+        let (tx, rx) = oneshot::channel();
+        let handler = BrowserExtensionEnableCompletedHandler::create(Box::new(move |result| {
+            let _ = tx.send(result);
+            Ok(())
+        }));
+        let failed = |e: windows::core::Error| format!("the extension could not be switched: {e}");
+        // SAFETY: a live extension, on the UI thread; the handler is reference counted.
+        unsafe { blocker.extension.Enable(enabled, &handler) }.map_err(failed)?;
+        rx.await
+            .map_err(|_| "the web view stopped".to_string())?
+            .map_err(failed)
+    }
+
+    pub fn open_blocker_settings(&self) {
+        if let Some(blocker) = self.blocker.get() {
+            self.navigate(&blocker::settings_url(&blocker.id));
+        }
     }
 
     pub fn navigate(&self, url: &str) {

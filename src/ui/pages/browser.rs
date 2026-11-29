@@ -1,5 +1,6 @@
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::time::Duration;
 
 use gpui::{
     AppContext as _, Bounds, ClickEvent, Context, Entity, Focusable as _, InteractiveElement,
@@ -11,6 +12,7 @@ use tokio::sync::mpsc::unbounded_channel;
 use crate::api::ApiClient;
 use crate::app::COMIC_FILE_EXTENSIONS;
 use crate::model::address::{self, Address};
+use crate::platform::server_process;
 use crate::platform::webview::{
     self, ActiveDownload, Event, Events, Frame, PendingDownload, WebView,
 };
@@ -25,6 +27,8 @@ use crate::ui::{theme, toast};
 const IN_FLIGHT_SUFFIX: &str = ".part";
 
 const OPEN_LABEL: &str = "Open in browser";
+
+const BLOCKER_SETTLE: Duration = Duration::from_secs(2);
 
 enum View {
     Starting,
@@ -48,6 +52,8 @@ pub struct BrowserPage {
     can_back: bool,
     can_forward: bool,
     queued: Option<String>,
+    blocker: Option<Result<(), SharedString>>,
+    blocker_warned: bool,
     frame: Frame,
     shown: bool,
     applied: Option<(Frame, bool)>,
@@ -109,6 +115,8 @@ impl BrowserPage {
             can_back: false,
             can_forward: false,
             queued: None,
+            blocker: None,
+            blocker_warned: false,
             frame: Frame::default(),
             shown: false,
             applied: None,
@@ -124,6 +132,7 @@ impl BrowserPage {
         self.applied = None;
         self.can_back = false;
         self.can_forward = false;
+        self.blocker = None;
         let client = self.client.clone();
         cx.spawn_in(window, async move |this, cx| {
             let settings = runtime::run(async move { client.settings().await }).await;
@@ -133,9 +142,9 @@ impl BrowserPage {
                     .queued
                     .take()
                     .unwrap_or_else(|| address::start_url(&api_url));
-                this.url = url.clone();
+                this.url = url;
                 this.show_url(cx);
-                if let Err(e) = webview::create(window, &profile_dir(), url, this.events.clone()) {
+                if let Err(e) = webview::create(window, &profile_dir(), this.events.clone()) {
                     this.fail(e, cx);
                 }
             })
@@ -153,14 +162,7 @@ impl BrowserPage {
 
     fn on_event(&mut self, event: Event, window: &mut Window, cx: &mut Context<Self>) {
         match event {
-            Event::Ready(Ok(view)) => {
-                self.view = View::Ready(Rc::new(view));
-                if let Some(url) = self.queued.take() {
-                    self.with_view(cx, move |view| view.navigate(&url));
-                }
-                self.sync(cx);
-                cx.notify();
-            }
+            Event::Ready(Ok(view)) => self.prepare(view, cx),
             Event::Ready(Err(e)) => self.fail(e, cx),
             Event::Url(url) => {
                 self.url = url;
@@ -179,6 +181,10 @@ impl BrowserPage {
                 self.can_forward = forward;
                 cx.notify();
             }
+            Event::Blocked(url) => {
+                let message = format!("Blocked: {}", domain(&url));
+                toast::with_action(cx, message, OPEN_LABEL, move |_| open_external(&url));
+            }
             Event::Download(pending) => self.download(pending, cx),
             Event::Crashed => {
                 tracing::warn!("the web view's browser process exited");
@@ -189,6 +195,90 @@ impl BrowserPage {
                 cx.notify();
             }
         }
+    }
+
+    fn prepare(&mut self, view: WebView, cx: &mut Context<Self>) {
+        let view = Rc::new(view);
+        let enabled = self.stores.prefs.read(cx).prefs.ad_blocking;
+        cx.spawn(async move |this, cx| {
+            let copied = cx
+                .background_executor()
+                .spawn(async { server_process::prepare_ubol() })
+                .await;
+            let installed = match copied {
+                Ok(folder) => view.install_blocker(&folder, enabled).await,
+                Err(why) => Err(why),
+            };
+            if installed.is_ok() && enabled {
+                cx.background_executor().timer(BLOCKER_SETTLE).await;
+            }
+            this.update(cx, |this, cx| this.ready(view, installed, cx))
+                .ok();
+        })
+        .detach();
+    }
+
+    fn ready(&mut self, view: Rc<WebView>, blocker: Result<(), String>, cx: &mut Context<Self>) {
+        if !matches!(self.view, View::Starting) {
+            return;
+        }
+        self.view = View::Ready(view);
+        match blocker {
+            Ok(()) => self.blocker = Some(Ok(())),
+            Err(why) => self.blocker_failed(why, cx),
+        }
+        let url = self.queued.take().unwrap_or_else(|| self.url.clone());
+        self.with_view(cx, move |view| view.navigate(&url));
+        self.sync(cx);
+        cx.notify();
+    }
+
+    fn blocker_failed(&mut self, why: String, cx: &mut Context<Self>) {
+        tracing::warn!("the ad blocker is unavailable: {why}");
+        let message = SharedString::from(format!("Ad blocking is unavailable: {why}"));
+        if !self.blocker_warned {
+            self.blocker_warned = true;
+            toast::error(cx, message.clone());
+        }
+        self.blocker = Some(Err(message));
+        cx.notify();
+    }
+
+    fn toggle_blocking(&mut self, cx: &mut Context<Self>) {
+        let View::Ready(view) = &self.view else {
+            return;
+        };
+        match &self.blocker {
+            Some(Ok(())) => {}
+            Some(Err(message)) => return toast::error(cx, message.clone()),
+            None => return,
+        }
+        let view = view.clone();
+        let enabled = !self.stores.prefs.read(cx).prefs.ad_blocking;
+        self.stores.prefs.update(cx, |s, cx| {
+            s.update(cx, |p| p.ad_blocking = enabled);
+        });
+        let leave = !enabled && !address::is_web_url(&self.url);
+        cx.spawn(
+            async move |this, cx| match view.set_blocking(enabled).await {
+                Ok(()) if leave => view.back(),
+                Ok(()) => view.reload(),
+                Err(why) => {
+                    this.update(cx, |this, cx| this.blocker_failed(why, cx))
+                        .ok();
+                }
+            },
+        )
+        .detach();
+        cx.notify();
+    }
+
+    fn open_blocker_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        window.blur();
+        self.with_view(cx, |view| {
+            view.open_blocker_settings();
+            view.focus();
+        });
     }
 
     fn show_url(&mut self, cx: &mut Context<Self>) {
@@ -444,6 +534,35 @@ impl BrowserPage {
         )
     }
 
+    fn shield_button(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let on = self.stores.prefs.read(cx).prefs.ad_blocking;
+        let (glyph, tint) = match &self.blocker {
+            Some(Err(_)) => (Icon::ShieldAlert, Some(theme::error())),
+            _ if on => (Icon::Shield, Some(theme::accent())),
+            _ => (Icon::ShieldOff, None),
+        };
+        Self::tool_button(
+            "browser-shield",
+            glyph,
+            matches!(self.view, View::Ready(_)),
+            tint,
+            cx.listener(|this, _, _, cx| this.toggle_blocking(cx)),
+        )
+    }
+
+    fn blocker_settings_button(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let enabled = matches!(self.view, View::Ready(_))
+            && matches!(self.blocker, Some(Ok(())))
+            && self.stores.prefs.read(cx).prefs.ad_blocking;
+        Self::tool_button(
+            "browser-blocker-settings",
+            Icon::Sliders,
+            enabled,
+            None,
+            cx.listener(|this, _, window, cx| this.open_blocker_settings(window, cx)),
+        )
+    }
+
     fn bookmarks_bar(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
         if self.bookmarks.items().is_empty() {
             return None;
@@ -555,6 +674,13 @@ fn open_external(url: &str) {
     }
 }
 
+fn domain(url: &str) -> String {
+    reqwest::Url::parse(url)
+        .ok()
+        .and_then(|u| u.host_str().map(str::to_owned))
+        .unwrap_or_else(|| url.to_owned())
+}
+
 fn is_comic_archive(name: &str) -> bool {
     COMIC_FILE_EXTENSIONS.contains(&br_core::archive::extension(name).as_str())
 }
@@ -621,6 +747,8 @@ impl Render for BrowserPage {
                     .child(self.address.clone()),
             )
             .child(self.star_button(cx))
+            .child(self.shield_button(cx))
+            .child(self.blocker_settings_button(cx))
             .child(Self::tool_button(
                 "browser-external",
                 Icon::External,

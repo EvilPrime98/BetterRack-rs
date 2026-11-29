@@ -1,6 +1,8 @@
 //! Wire types. All JSON is camelCase; every optional field is `Option`.
 
 pub mod address;
+#[cfg_attr(not(windows), allow(dead_code))]
+pub mod blocker;
 mod view;
 #[allow(unused_imports)]
 pub use view::*;

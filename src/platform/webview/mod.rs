@@ -22,6 +22,7 @@ pub enum Event {
     Url(String),
     Focused,
     History { back: bool, forward: bool },
+    Blocked(String),
     Download(PendingDownload),
     Crashed,
 }

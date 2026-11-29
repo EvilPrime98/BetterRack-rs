@@ -20,6 +20,7 @@ pub struct Prefs {
     pub sidebar_collapsed: bool,
     pub sidebar_pinned: bool,
     pub local_tabs: bool,
+    pub ad_blocking: bool,
 }
 
 impl Default for Prefs {
@@ -35,6 +36,7 @@ impl Default for Prefs {
             sidebar_collapsed: false,
             sidebar_pinned: true,
             local_tabs: false,
+            ad_blocking: true,
         }
     }
 }
@@ -132,6 +134,7 @@ mod tests {
         let p: Prefs = serde_json::from_str(r#"{"comicType":"cover"}"#).unwrap();
         assert_eq!(p.comic_type, ComicsType::Cover);
         assert!(p.ask_stop_downloads);
+        assert!(p.ad_blocking);
         assert_eq!(p.zoom, 1.0);
     }
 }
