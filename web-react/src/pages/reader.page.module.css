@@ -35,8 +35,8 @@
     align-items: center;
     gap: 4px;
     box-sizing: border-box;
-    height: 56px;
-    padding-left: 8px;
+    height: var(--header-height);
+    padding: var(--safe-top) var(--safe-right) 0 max(8px, var(--safe-left));
     background-color: rgba(49, 50, 56, 0.94);
     border-bottom: 1px solid var(--border-subtle);
     position: relative;
@@ -301,4 +301,34 @@
 
 .page[data-mode='horizontal'] .pageWrapper::-webkit-scrollbar {
     display: none;
+}
+
+@media (max-width: 480px) {
+    .title {
+        padding: 0;
+    }
+
+    .toolbar {
+        gap: 2px;
+    }
+
+    .counter {
+        padding: 0 2px;
+    }
+}
+
+@media (pointer: coarse) {
+    .toolButton {
+        justify-content: center;
+        min-width: var(--touch-target);
+        height: var(--touch-target);
+    }
+
+    .counterInput {
+        height: var(--touch-control);
+    }
+
+    .bookmarkItem {
+        min-height: var(--touch-target);
+    }
 }

@@ -168,3 +168,10 @@
         transform: translateY(0) scale(1);
     }
 }
+
+@media (pointer: coarse) {
+    .item,
+    .search {
+        min-height: var(--touch-target);
+    }
+}

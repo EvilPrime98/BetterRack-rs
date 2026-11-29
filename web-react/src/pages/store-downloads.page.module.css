@@ -213,3 +213,16 @@
     opacity: 0.5;
     cursor: default;
 }
+
+@media (max-width: 480px) {
+    .page {
+        padding: 0 12px var(--safe-bottom);
+    }
+}
+
+@media (pointer: coarse) {
+    .pageLink,
+    .stop {
+        min-height: var(--touch-control);
+    }
+}

@@ -92,17 +92,20 @@ export function PageHeader({
                             <ArrowLeftIcon size={16} />
                         </BRButton>
                     ) : null}
-                    <h1 className={styles.title} title={title}>
-                        {title}
-                    </h1>
+                    <div className={styles.heading}>
+                        <h1 className={styles.title} title={title}>
+                            {title}
+                        </h1>
+                        <ItemCounter className={styles.counter} count={count} label="Comics" />
+                    </div>
                     <BRDropdown<TFilterOptions>
+                        className={styles.sort}
                         fit
                         options={SORT_OPTIONS}
                         value={sort}
                         onChange={setSort}
                         aria-label="Sort"
                     />
-                    <ItemCounter className={styles.counter} count={count} label="Comics" />
                 </div>
 
                 <div className={styles.right}>

@@ -23,7 +23,7 @@
     flex-direction: column;
     gap: 16px;
     flex: 1;
-    min-width: 340px;
+    min-width: min(340px, 100%);
 }
 
 .header {
@@ -259,4 +259,29 @@
 .saveButton {
     width: fit-content;
     align-self: center;
+}
+
+@media (max-width: 800px), (pointer: coarse) {
+    .field > .input {
+        flex: none;
+    }
+}
+
+@media (pointer: coarse) {
+    .input,
+    .addBtn,
+    .saveBtn,
+    .browseBtn {
+        height: var(--touch-control);
+    }
+
+    .folderItem {
+        height: var(--touch-target);
+        padding-right: 2px;
+    }
+
+    .removeBtn {
+        width: var(--touch-control);
+        height: var(--touch-control);
+    }
 }
