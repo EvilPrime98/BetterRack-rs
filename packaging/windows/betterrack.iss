@@ -32,6 +32,9 @@ LicenseFile=..\..\dist\BetterRack\NOTICE.txt
 [Tasks]
 Name: "desktopicon"; Description: "Create a &desktop shortcut"; GroupDescription: "Shortcuts:"
 
+[InstallDelete]
+Type: filesandordirs; Name: "{app}\ubol"
+
 [Files]
 Source: "..\..\dist\BetterRack\*"; DestDir: "{app}"; Flags: recursesubdirs createallsubdirs ignoreversion
 

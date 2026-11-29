@@ -8,13 +8,22 @@ pub fn available() -> bool {
     false
 }
 
-pub fn create(_: &Window, _: &Path, _: String, _: Events) -> Result<(), String> {
+pub fn create(_: &Window, _: &Path, _: Events) -> Result<(), String> {
     Err("The Browser page is only available on Windows.".into())
 }
 
 pub enum WebView {}
 
 impl WebView {
+    pub async fn install_blocker(&self, _: &Path, _: bool) -> Result<(), String> {
+        match *self {}
+    }
+    pub async fn set_blocking(&self, _: bool) -> Result<(), String> {
+        match *self {}
+    }
+    pub fn open_blocker_settings(&self) {
+        match *self {}
+    }
     pub fn navigate(&self, _: &str) {
         match *self {}
     }
