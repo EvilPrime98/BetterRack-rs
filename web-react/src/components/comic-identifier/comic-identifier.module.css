@@ -222,3 +222,10 @@
         transform: translateY(0) scale(1);
     }
 }
+
+@media (pointer: coarse) {
+    .closeButton {
+        width: var(--touch-control);
+        height: var(--touch-control);
+    }
+}
