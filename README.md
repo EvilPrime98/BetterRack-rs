@@ -10,6 +10,7 @@ BetterRack is a desktop app for organizing and reading a local comic book librar
 - **Library**: scans your comic folders and keeps a browsable library of CBR and CBZ files, with thumbnails.
 - **Reader**: built-in reader with zoom controls and per-comic reading progress.
 - **Store**: search and download comics from GetComics.org (the only supported source at the moment), with a download queue you can watch, retry or cancel.
+- **Browser** (Windows only, needs the WebView2 runtime): a small built-in web browser with a bookmarks bar (the star saves the current page). Comic archives you download in it are saved to the download folder; add that folder to your library folders to see them there. Not available for downloads in remote mode.
 - **Wiki metadata**: look up comic information through the integrated wiki.
 - **Settings**: configure source URLs, library folders and download/output directories from the UI.
 - **Remote mode**: connect to a remote BetterRack deployment instead of the built-in server, sharing that deployment's library and data.
