@@ -88,6 +88,11 @@ impl LibraryStore {
         self.generation += 1;
     }
 
+    pub fn reload(&mut self, cx: &mut Context<Self>) {
+        self.invalidate();
+        self.fetch(cx).detach();
+    }
+
     pub fn set_search_query(&mut self, q: impl Into<String>, cx: &mut Context<Self>) {
         self.search_query = q.into();
         self.revision += 1;

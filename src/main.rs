@@ -21,6 +21,9 @@ use crate::assets::Assets;
 use crate::ui::theme;
 
 fn main() {
+    // SAFETY: the first thing the process does, so no other thread exists yet.
+    unsafe { platform::webview::prepare_rendering() };
+
     // Held until `main` returns so buffered log lines are flushed.
     let _log_guard = platform::logging::init();
 

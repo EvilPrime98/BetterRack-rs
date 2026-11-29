@@ -415,45 +415,65 @@ impl Downloader {
             return Err(DlError::Aborted);
         }
 
-        if let Some(pack) = &self.pack {
-            let size = tokio::fs::metadata(&dest)
-                .await
-                .map(|m| m.len())
-                .unwrap_or(0);
-            if pack.should_inspect(&dest, size) {
-                let (pack, file, out_dir, title, cb) = (
-                    pack.clone(),
-                    dest.clone(),
-                    req.output_dir.clone(),
-                    req.title.clone(),
-                    on_progress.clone(),
-                );
-                let result = tokio::task::spawn_blocking(move || {
-                    let progress = |done: usize, total: usize| {
-                        cb(ProgressEvent::Extracting {
-                            title: title.clone(),
-                            done,
-                            total,
-                        })
-                    };
-                    pack.extract_pack(&file, &out_dir, Some(&progress))
-                })
-                .await;
-                match result {
-                    Ok(Ok(r)) => match r.action {
-                        PackAction::Extracted => dest = r.dest_dir.unwrap_or(dest),
-                        PackAction::Renamed => dest = r.renamed_to.unwrap_or(dest),
-                        PackAction::Skipped => {}
-                    },
-                    // A failed unpack keeps the wrapper on disk; the library still rescans.
-                    Ok(Err(e)) => tracing::error!(err = %e, "pack extraction failed"),
-                    Err(e) => tracing::error!(err = %e, "pack extraction failed"),
-                }
-            }
-        }
+        dest = self
+            .unpack(dest, &req.output_dir, &req.title, on_progress)
+            .await;
 
         on_progress(ProgressEvent::Done { filename });
         Ok(dest)
+    }
+
+    pub async fn unpack(
+        &self,
+        dest: PathBuf,
+        output_dir: &Path,
+        title: &str,
+        on_progress: &ProgressCb,
+    ) -> PathBuf {
+        let Some(pack) = &self.pack else {
+            return dest;
+        };
+        let size = tokio::fs::metadata(&dest)
+            .await
+            .map(|m| m.len())
+            .unwrap_or(0);
+        if !pack.should_inspect(&dest, size) {
+            return dest;
+        }
+        let (pack, file, out_dir, title, cb) = (
+            pack.clone(),
+            dest.clone(),
+            output_dir.to_path_buf(),
+            title.to_string(),
+            on_progress.clone(),
+        );
+        let result = tokio::task::spawn_blocking(move || {
+            let progress = |done: usize, total: usize| {
+                cb(ProgressEvent::Extracting {
+                    title: title.clone(),
+                    done,
+                    total,
+                })
+            };
+            pack.extract_pack(&file, &out_dir, Some(&progress))
+        })
+        .await;
+        match result {
+            Ok(Ok(r)) => match r.action {
+                PackAction::Extracted => r.dest_dir.unwrap_or(dest),
+                PackAction::Renamed => r.renamed_to.unwrap_or(dest),
+                PackAction::Skipped => dest,
+            },
+            // A failed unpack keeps the wrapper on disk; the library still rescans.
+            Ok(Err(e)) => {
+                tracing::error!(err = %e, "pack extraction failed");
+                dest
+            }
+            Err(e) => {
+                tracing::error!(err = %e, "pack extraction failed");
+                dest
+            }
+        }
     }
 
     async fn stream_to_disk(

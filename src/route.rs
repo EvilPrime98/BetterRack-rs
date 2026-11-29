@@ -30,6 +30,7 @@ pub enum Route {
     /// `/new`: recently added.
     Recent,
     Reading,
+    Browser,
 }
 
 impl Route {
@@ -55,6 +56,7 @@ impl Route {
             Self::Filtered { .. } => "Filtered",
             Self::Recent => "Recently added",
             Self::Reading => "Reading",
+            Self::Browser => "Browser",
         }
     }
 

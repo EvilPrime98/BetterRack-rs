@@ -11,7 +11,7 @@ use gpui::{
 
 use crate::api::ApiClient;
 use crate::platform::server_process::{self, Launch, ServerProcess};
-use crate::platform::{close_guard, logging, server_config, update_check};
+use crate::platform::{close_guard, logging, server_config, update_check, webview};
 use crate::route::{GoBack, History, Navigate, OpenFile, Route, window_title};
 use crate::runtime;
 use crate::state::Stores;
@@ -22,6 +22,7 @@ use crate::ui::components::tab_bar::{TabBar, TabEvent};
 use crate::ui::confirm::{self, ConfirmHost, ConfirmOptions};
 use crate::ui::modals::{self, ModalHost};
 use crate::ui::motion;
+use crate::ui::pages::browser::BrowserPage;
 use crate::ui::pages::downloads::DownloadsPage;
 use crate::ui::pages::library::LibraryPage;
 use crate::ui::pages::lists::{ListPage, Source};
@@ -99,6 +100,7 @@ enum Page {
     Store(Entity<StorePage>),
     Downloads(Entity<DownloadsPage>),
     PullList(Entity<PullListPage>),
+    Browser(Entity<BrowserPage>),
     Placeholder,
 }
 
@@ -115,6 +117,7 @@ pub struct AppRoot {
     confirm: Entity<ConfirmHost>,
     modals: Entity<ModalHost>,
     page: Page,
+    browser: Option<Entity<BrowserPage>>,
     _page_subs: Vec<Subscription>,
     _subs: Vec<Subscription>,
     page_gen: u64,
@@ -154,6 +157,8 @@ impl AppRoot {
             // The loader message follows the identify-all progress.
             cx.observe(&stores.library, |_, _, cx| cx.notify()),
             cx.observe(&stores.prefs, |_, _, cx| cx.notify()),
+            cx.observe(&modals, |_, _, cx| cx.notify()),
+            cx.observe(&confirm, |_, _, cx| cx.notify()),
         ];
 
         // Debounced progress writes must reach the server before the process exits.
@@ -184,6 +189,7 @@ impl AppRoot {
             confirm,
             modals,
             page: Page::Placeholder,
+            browser: None,
             _page_subs: Vec::new(),
             _subs: subs,
             page_gen: 0,
@@ -388,10 +394,17 @@ impl AppRoot {
         };
         self.close = Close::Checking;
         let handle = window.window_handle();
+        let web_downloads = self
+            .browser
+            .as_ref()
+            .map_or(0, |b| b.read(cx).active_downloads());
         cx.spawn(async move |this, cx| {
-            let close = close_guard::confirm_close(client, cx).await;
-            this.update(cx, |this, _| {
+            let close = close_guard::confirm_close(client, web_downloads, cx).await;
+            this.update(cx, |this, cx| {
                 this.close = if close { Close::Confirmed } else { Close::Idle };
+                if let (true, Some(browser)) = (close, &this.browser) {
+                    browser.update(cx, |b, _| b.cancel_downloads());
+                }
             })
             .ok();
             if close {
@@ -609,6 +622,16 @@ impl AppRoot {
                 ));
                 Page::PullList(page)
             }
+            Route::Browser => match self.client.clone() {
+                Some(client) if webview::available() => {
+                    let stores = self.stores.clone();
+                    let page = self.browser.get_or_insert_with(|| {
+                        cx.new(|cx| BrowserPage::new(client, stores, window, cx))
+                    });
+                    Page::Browser(page.clone())
+                }
+                _ => Page::Placeholder,
+            },
         };
     }
 
@@ -794,13 +817,29 @@ impl Render for AppRoot {
             Page::Store(page) if !failed => AnyView::from(page.clone()).into_any_element(),
             Page::Downloads(page) if !failed => AnyView::from(page.clone()).into_any_element(),
             Page::PullList(page) if !failed => AnyView::from(page.clone()).into_any_element(),
+            Page::Browser(page) if !failed => AnyView::from(page.clone()).into_any_element(),
             _ => self.placeholder(cx),
         };
+
+        let covered = self.boot.loader_up()
+            || (layout && sidebar_open && !sidebar_pinned)
+            || self.modals.read(cx).is_open()
+            || self.confirm.read(cx).is_open();
+        let web_shown = matches!(self.page, Page::Browser(_)) && !covered;
+        if let Some(browser) = &self.browser {
+            browser.update(cx, |b, cx| b.set_shown(web_shown, cx));
+        }
+        self.toasts.update(cx, |t, cx| t.set_docked(web_shown, cx));
 
         div()
             .id("app-root")
             .key_context("AppRoot")
             .track_focus(&self.focus)
+            .capture_any_mouse_down(cx.listener(|this, _, _, cx| {
+                if let Some(browser) = &this.browser {
+                    browser.update(cx, |b, cx| b.release_focus(cx));
+                }
+            }))
             .on_action(cx.listener(|this, _: &Back, window, cx| this.go_back(window, cx)))
             .on_action(cx.listener(|this, _: &Forward, window, cx| this.go_forward(window, cx)))
             .on_action(
@@ -920,8 +959,9 @@ impl Render for AppRoot {
     }
 }
 
-/// Extensions the "Open file…" picker offers: the library's comic formats plus plain zip/rar/7z.
-const COMIC_FILE_EXTENSIONS: [&str; 7] = ["cbz", "cbr", "cb7", "cbt", "zip", "rar", "7z"];
+/// Extensions the "Open file…" picker offers and the Browser page downloads: the library's comic
+/// formats plus plain zip/rar/7z.
+pub const COMIC_FILE_EXTENSIONS: [&str; 7] = ["cbz", "cbr", "cb7", "cbt", "zip", "rar", "7z"];
 
 /// The first command-line argument (also what the OS "Open with" action passes) is a comic file
 /// to read in place.
@@ -939,7 +979,7 @@ fn cli_route() -> Option<Route> {
 }
 
 /// Dev aid. `BETTERRACK_OPEN_READER=<uid>`, or `BETTERRACK_OPEN=settings|store|downloads|recent|reading|
-/// search:<query>|writer:<name>|folder:<uid>`.
+/// browser|search:<query>|writer:<name>|folder:<uid>`.
 fn dev_route() -> Option<Route> {
     if let Ok(uid) = std::env::var("BETTERRACK_OPEN_READER") {
         return Some(Route::Reader { uid });
@@ -964,6 +1004,7 @@ fn dev_route() -> Option<Route> {
             "pull-list" => Route::PullList,
             "recent" => Route::Recent,
             "reading" => Route::Reading,
+            "browser" => Route::Browser,
             _ => return None,
         },
     })
