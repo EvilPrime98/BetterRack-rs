@@ -10,7 +10,7 @@ BetterRack is a desktop app for organizing and reading a local comic book librar
 - **Library**: scans your comic folders and keeps a browsable library of CBR and CBZ files, with thumbnails.
 - **Reader**: built-in reader with zoom controls and per-comic reading progress.
 - **Store**: search and download comics from GetComics.org (the only supported source at the moment), with a download queue you can watch, retry or cancel.
-- **Browser** (Windows only, needs the WebView2 runtime): a small built-in web browser with a bookmarks bar (the star saves the current page). Comic archives you download in it are saved to the download folder; add that folder to your library folders to see them there. Not available for downloads in remote mode.
+- **Browser** (Windows only, needs the WebView2 runtime): a small built-in web browser with a bookmarks bar (the star saves the current page). Comic archives you download in it are saved to the download folder; add that folder to your library folders to see them there. Not available for downloads in remote mode. Ads are blocked by the bundled [uBlock Origin Lite](https://github.com/uBlockOrigin/uBOL-home): the shield button turns blocking on and off, the button next to it opens the blocker's settings, and an address it blocks is not opened.
 - **Wiki metadata**: look up comic information through the integrated wiki.
 - **Settings**: configure source URLs, library folders and download/output directories from the UI.
 - **Remote mode**: connect to a remote BetterRack deployment instead of the built-in server, sharing that deployment's library and data.
@@ -80,7 +80,7 @@ The Android app uses Capacitor and talks to a remote `br-server`. The server add
 SEVEN_ZIP_DIR=/path/to/BetterRack/vendor/7zip packaging/stage.sh
 ```
 
-This assembles the self-contained app folder `dist/BetterRack/`. The Windows installer is then built from `packaging/windows/betterrack.iss` with Inno Setup.
+This assembles the self-contained app folder `dist/BetterRack/`. On Windows it downloads the uBlock Origin Lite release named in `packaging/ubol.pin`. A build run from source has no ad blocker until `bash packaging/fetch-ubol.sh` has put it in `target/ubol`. The Windows installer is then built from `packaging/windows/betterrack.iss` with Inno Setup.
 
 ## Configuration
 
@@ -91,6 +91,7 @@ Settings are read from environment variables.
 | `BETTERRACK_SERVER_URL` | Connect to a remote BetterRack server instead of starting the built-in one. |
 | `BR_API_KEY` | API key sent to the remote server (remote mode). |
 | `SEVEN_ZIP_PATH` | Path to the 7-Zip executable used to extract archives. |
+| `BR_UBOL_DIR` | Folder of an unpacked uBlock Origin Lite for the Browser page, instead of the bundled one. |
 | `BETTERRACK_UPDATE_REPO` | GitHub repository checked for new releases. |
 
 The source URLs and the download/output directories are set from the Settings page in the app.
@@ -102,6 +103,7 @@ The source URLs and the download/output directories are set from the Settings pa
 | [GPUI](https://www.gpui.rs) (`gpui-ce`) | Native GPU-accelerated UI |
 | [Tokio](https://tokio.rs) and [Axum](https://github.com/tokio-rs/axum) | Async runtime and local HTTP API |
 | [7-Zip](https://www.7-zip.org) | Extracting CBR/CBZ archives (bundled) |
+| [uBlock Origin Lite](https://github.com/uBlockOrigin/uBOL-home) | Ad blocking in the Browser page (bundled on Windows) |
 | [image](https://github.com/image-rs/image) | Thumbnail generation |
 
 ## FAQ
@@ -138,7 +140,7 @@ cargo test --workspace
 
 [GPL-3.0](LICENSE)
 
-The Windows installer and the Linux tarball bundle 7-Zip, which is distributed under the GNU LGPL with the unRAR license restriction on its RAR decoder. See [`packaging/NOTICE.txt`](packaging/NOTICE.txt).
+The Windows installer and the Linux tarball bundle 7-Zip, which is distributed under the GNU LGPL with the unRAR license restriction on its RAR decoder. The Windows installer also bundles uBlock Origin Lite (GPL-3.0). See [`packaging/NOTICE.txt`](packaging/NOTICE.txt).
 
 ## Author
 
