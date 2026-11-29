@@ -6,3 +6,4 @@ pub mod logging;
 pub mod server_config;
 pub mod server_process;
 pub mod update_check;
+pub mod webview;

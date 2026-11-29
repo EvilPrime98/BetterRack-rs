@@ -114,7 +114,8 @@ pub fn start_in_process() -> Result<ApiClient, String> {
         br_server::state::AppState::open_with_wiki(config, wiki).map_err(|e| e.to_string())?;
     state.spawn_rescan();
     spawn_web_server(&state);
-    Ok(ApiClient::in_process(br_server::app_with_web(state, None)))
+    let router = br_server::app_with_web(state.clone(), None);
+    Ok(ApiClient::in_process(router).with_backend(state))
 }
 
 fn web_dir() -> Option<PathBuf> {

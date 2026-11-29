@@ -465,6 +465,10 @@ pub fn dev_prefill_identify(cx: &mut App, query: &str) {
 }
 
 impl ModalHost {
+    pub fn is_open(&self) -> bool {
+        self.modal.is_some() || self.leaving.is_some()
+    }
+
     /// Debounced (500 ms) wiki search; a newer keystroke, or closing, drops the older answer.
     fn identify_query_changed(&mut self, cx: &mut Context<Self>) {
         let Some(Modal::Identify { input, results, .. }) = &mut self.modal else {

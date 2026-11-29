@@ -1,5 +1,6 @@
 //! Wire types. All JSON is camelCase; every optional field is `Option`.
 
+pub mod address;
 mod view;
 #[allow(unused_imports)]
 pub use view::*;

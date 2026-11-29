@@ -36,6 +36,7 @@ pub struct ApiClient {
     api_key: Option<String>,
     /// Local mode (stage 2): requests are handed to the `br-server` router directly, no socket.
     local: Option<axum::Router>,
+    backend: Option<br_server::state::AppState>,
 }
 
 /// Placeholder authority for in-process requests (never resolved).
@@ -62,6 +63,7 @@ impl ApiClient {
             base,
             api_key,
             local: None,
+            backend: None,
         })
     }
 
@@ -72,7 +74,17 @@ impl ApiClient {
             base: Url::parse(IN_PROCESS_BASE).expect("valid constant url"),
             api_key: None,
             local: Some(router),
+            backend: None,
         }
+    }
+
+    pub fn with_backend(mut self, state: br_server::state::AppState) -> Self {
+        self.backend = Some(state);
+        self
+    }
+
+    pub fn backend(&self) -> Option<&br_server::state::AppState> {
+        self.backend.as_ref()
     }
 
     /// Send over the network, or into the in-process router.

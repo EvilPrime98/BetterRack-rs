@@ -11,6 +11,7 @@ use gpui::{
 };
 
 use crate::model::LibraryStructure;
+use crate::platform::webview;
 use crate::route::{Navigate, OpenFile, Route};
 use crate::state::Stores;
 use crate::ui::components::button::{ButtonVariant, button};
@@ -291,6 +292,9 @@ impl Render for Sidebar {
                             Route::Reading,
                             cx,
                         ))
+                        .children(webview::available().then(|| {
+                            self.nav_item("nav-browser", "Browser", Icon::Globe, Route::Browser, cx)
+                        }))
                         .child(
                             div()
                                 .id("nav-open-file")
