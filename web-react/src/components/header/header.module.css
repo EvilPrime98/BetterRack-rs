@@ -149,3 +149,20 @@
     outline: 2px solid var(--accent);
     outline-offset: 2px;
 }
+
+.header {
+    padding: var(--safe-top) var(--safe-right) 0 var(--safe-left);
+}
+
+@media (pointer: coarse) {
+    .iconBtn.burger {
+        width: var(--touch-target);
+        height: var(--touch-target);
+        margin-left: 8px;
+    }
+
+    .logo {
+        min-width: var(--touch-target);
+        min-height: var(--touch-target);
+    }
+}
