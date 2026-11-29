@@ -123,3 +123,52 @@
     color: #808080;
     text-align: center;
 }
+
+@media (max-width: 480px) {
+    .page {
+        padding: 0 12px var(--safe-bottom);
+    }
+
+    .comicContainer {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 12px 8px;
+    }
+
+    .comicContainer.detailLayout {
+        gap: 10px;
+    }
+}
+
+@media (max-width: 600px) {
+    .header {
+        flex-wrap: wrap;
+        row-gap: 8px;
+        padding: 10px 0 12px;
+    }
+
+    .left {
+        flex: 1 1 100%;
+        align-items: center;
+        min-width: 0;
+    }
+
+    .summary {
+        flex: 1;
+    }
+
+    .right {
+        flex: 1 1 100%;
+    }
+
+    .right > * {
+        flex: 1 1 0;
+        min-width: 0;
+    }
+}
+
+@media (pointer: coarse) {
+    .backButton {
+        width: var(--touch-control);
+        height: var(--touch-control);
+    }
+}

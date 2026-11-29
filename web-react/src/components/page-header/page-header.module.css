@@ -59,7 +59,6 @@
         flex-wrap: nowrap;
         gap: 8px;
     }
-
 }
 
 @media (max-width: 720px) {
@@ -76,7 +75,6 @@
         flex-basis: 100%;
     }
 
-
     .counter {
         flex: 0 0 auto;
         margin-left: auto;
@@ -86,9 +84,91 @@
     .right {
         flex: 1 1 100%;
     }
-
 }
 
 .backButton {
     min-width: 20px;
+}
+
+.heading {
+    display: contents;
+}
+
+.counter {
+    order: 1;
+}
+
+@media (max-width: 600px) {
+    .pageHeader {
+        padding-block: 8px 10px;
+    }
+
+    .filtersRow {
+        justify-content: flex-start;
+        gap: 8px;
+    }
+
+    .filtersRow::after {
+        content: '';
+        order: 4;
+        flex-basis: 100%;
+        margin-top: -8px;
+    }
+
+    .left,
+    .right {
+        display: contents;
+    }
+
+    .backButton {
+        order: 1;
+        min-width: var(--touch-control);
+        padding: 0;
+    }
+
+    .heading {
+        display: flex;
+        flex: 1 1 0;
+        flex-direction: column;
+        gap: 2px;
+        order: 2;
+        min-width: 0;
+    }
+
+    .title {
+        max-width: none;
+    }
+
+    .counter {
+        order: 0;
+        margin-left: 0;
+    }
+
+    .right > * {
+        order: 3;
+    }
+
+    .right > button {
+        min-width: 0;
+        padding-inline: 12px;
+    }
+
+    .left > .sort {
+        flex: 1.4 1 0;
+        order: 5;
+        min-width: 0;
+    }
+
+    .right > :nth-child(n + 3) {
+        flex: 1 1 0;
+        order: 6;
+        min-width: 0;
+    }
+}
+
+@media (max-width: 480px) {
+    .pageHeader {
+        margin-inline: -12px;
+        padding-inline: 12px;
+    }
 }

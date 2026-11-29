@@ -518,25 +518,36 @@
     }
 
     @media (max-width: 480px) {
-        flex-direction: column;
-        align-items: center;
+        align-items: flex-start;
+        gap: 12px;
+        padding: 10px;
+        contain-intrinsic-size: auto 240px;
 
         .cover {
-            width: 100%;
-        }
-
-        .details {
-            width: 100%;
-            align-items: center;
+            width: 104px;
         }
 
         .title {
-            text-align: center;
+            font-size: 14px;
         }
 
-        .rating,
-        .actions {
-            justify-content: center;
+        .info {
+            min-height: 0;
+            margin-top: 6px;
+            padding-top: 6px;
+        }
+
+        .infoEmpty {
+            justify-content: flex-start;
+        }
+
+        .rating {
+            margin: 6px 0 0;
+        }
+
+        .actionsBlock {
+            flex-direction: column;
+            gap: 0;
         }
     }
 }
@@ -556,4 +567,37 @@
     overflow: visible;
     isolation: isolate;
     border-radius: 0;
+}
+
+@media (max-width: 480px) {
+    .comicCard:not(.detailMode) {
+        padding: 4px;
+
+        .details {
+            width: 100%;
+        }
+    }
+}
+
+@media (max-width: 480px), (pointer: coarse) {
+    .comicCard {
+        .actions {
+            align-self: stretch;
+            flex-wrap: nowrap;
+            gap: 0;
+        }
+
+        .actions > button {
+            flex: 1 1 0;
+            min-width: 0;
+            max-width: var(--touch-target);
+            height: var(--touch-control);
+        }
+
+        .rating svg {
+            width: 24px;
+            height: 32px;
+            padding-block: 4px;
+        }
+    }
 }
