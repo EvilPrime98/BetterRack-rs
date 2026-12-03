@@ -7,7 +7,14 @@ interface ImmersivePlugin {
 
 const Immersive = registerPlugin<ImmersivePlugin>('Immersive');
 
+let isImmersive = false;
+
 export function setImmersiveMode(enabled: boolean): void {
     if (!isAndroidPlatform()) return;
+    isImmersive = enabled;
     Immersive.setEnabled({ enabled }).catch(() => {});
+}
+
+export function toggleImmersiveMode(): void {
+    setImmersiveMode(!isImmersive);
 }
