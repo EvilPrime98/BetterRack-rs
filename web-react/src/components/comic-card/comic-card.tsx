@@ -102,6 +102,7 @@ export const ComicCard = memo(function ComicCard({
                     <ComicCardActions
                         uid={item.uid}
                         name={item.name}
+                        path={item.path}
                         onComicRefreshed={() => setCoverVersion(Date.now())}
                     />
                 </div>

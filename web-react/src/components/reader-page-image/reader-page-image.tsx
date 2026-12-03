@@ -4,6 +4,7 @@ import { ImageGen } from '../image-generic/image-generic';
 import { API_URL } from '../../services/library.service';
 import { withAuthQuery } from '../../services/server-config.service';
 
+const MIN_SNAP_OVERFLOW = 0.9;
 const MAX_SNAP_OVERFLOW = 1.2;
 
 export const ImageElement = memo(function ImageElement({
@@ -30,7 +31,7 @@ export const ImageElement = memo(function ImageElement({
         const measure = () => {
             const { clientWidth, clientHeight } = $figure;
             const overflow = clientWidth > 0 ? (clientHeight * ratio) / clientWidth : 0;
-            setSnap(overflow > 1 && overflow <= MAX_SNAP_OVERFLOW);
+            setSnap(overflow >= MIN_SNAP_OVERFLOW && overflow <= MAX_SNAP_OVERFLOW);
         };
         measure();
         const observer = new ResizeObserver(measure);

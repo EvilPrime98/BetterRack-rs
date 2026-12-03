@@ -8,6 +8,17 @@ export function isAndroidPlatform(): boolean {
     return Capacitor.getPlatform() === 'android';
 }
 
+const LOCAL_SERVER = (globalThis as { __BR_LOCAL_SERVER__?: { url: string; apiKey: string } })
+    .__BR_LOCAL_SERVER__;
+
+export function isTauriPlatform(): boolean {
+    return LOCAL_SERVER !== undefined;
+}
+
+export function isOnDeviceServer(): boolean {
+    return isTauriPlatform() && !isRemoteModeEnabled();
+}
+
 export function isRemoteModeEnabled(): boolean {
     return localStorage.getItem(REMOTE_MODE_KEY) === '1';
 }
@@ -17,6 +28,7 @@ export function getStoredServerUrl(): string {
 }
 
 export function getStoredApiKey(): string {
+    if (isOnDeviceServer()) return LOCAL_SERVER!.apiKey;
     return localStorage.getItem(API_KEY_STORAGE_KEY) ?? '';
 }
 
@@ -56,7 +68,7 @@ export function clearRemoteServer(): void {
 
 function resolveInitialApiUrl(): string {
     if (isAndroidPlatform() || isRemoteModeEnabled()) return getStoredServerUrl();
-    return import.meta.env.VITE_API_URL ?? '';
+    return LOCAL_SERVER?.url ?? import.meta.env.VITE_API_URL ?? '';
 }
 
 export let API_URL = resolveInitialApiUrl();

@@ -6,6 +6,8 @@ import { useServerModalStore, getStoredServerUrl } from '@/stores/serverModal.st
 import {
     isAndroidPlatform,
     isRemoteModeEnabled,
+    isOnDeviceServer,
+    isTauriPlatform,
     getStoredApiKey,
 } from '@/services/server-config.service';
 import { useModalDialog } from '@/hooks/useModalDialog';
@@ -20,11 +22,14 @@ export function ServerModal() {
     const [apiKey, setApiKey] = useState('');
     const inputRef = useRef<HTMLInputElement>(null);
 
-    const showRemoteModeOption = !isAndroidPlatform();
+    const showRemoteModeOption = !isAndroidPlatform() && !isTauriPlatform();
 
     const showApiKeyField = !showRemoteModeOption || remoteMode;
 
-    const buildRemoteOpts = () => ({ enabled: showRemoteModeOption && remoteMode, apiKey });
+    const buildRemoteOpts = () => ({
+        enabled: isTauriPlatform() || (showRemoteModeOption && remoteMode),
+        apiKey,
+    });
 
     const cancel = () => useServerModalStore.getState().closeServerModal();
     const submit = () => useServerModalStore.getState().submitServer(text, buildRemoteOpts());
@@ -48,7 +53,7 @@ export function ServerModal() {
         const current = getStoredServerUrl();
         setText(current);
         setRemoteMode(isRemoteModeEnabled());
-        setApiKey(getStoredApiKey());
+        setApiKey(isOnDeviceServer() ? '' : getStoredApiKey());
         inputRef.current?.focus();
     }, [isVisible]);
 

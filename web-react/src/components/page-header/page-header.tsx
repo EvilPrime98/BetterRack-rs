@@ -13,6 +13,7 @@ import { useConfirmModalStore } from '@/stores/confirmModal.store';
 import { useComicCacheStore } from '@/stores/comicCache.store';
 import { flattenCounts } from '@/lib/flatten';
 import { markComicsRead } from '@/lib/mark-folder-read';
+import { useCanManageFolder } from '@/hooks/useCanManageFolder';
 
 const SORT_OPTIONS: BRDropdownOption<TFilterOptions>[] = [
     { value: FILTER_OPTIONS.nofilters, label: FILTER_OPTIONS.nofilters },
@@ -46,6 +47,7 @@ export function PageHeader({
     const navigate = useNavigate();
     const { openNewFolderModal } = useNewFolderModalContext();
     const groups = useLibraryStore((s) => s.groups);
+    const canManage = useCanManageFolder(uid);
     const cache = useComicCacheStore((s) => s.cache);
     const unread = comicUids.filter((u) => (cache[u]?.readPer ?? 0) < 100);
     const title = capitalizeWords(
@@ -54,8 +56,10 @@ export function PageHeader({
 
     const actions: BRDropdownOption<TAction>[] = [
         { value: 'mark-read', label: 'Mark entire folder as read', disabled: unread.length === 0 },
-        { value: 'flatten', label: 'Flatten folder', disabled: !hasSubfolders },
     ];
+    if (canManage) {
+        actions.push({ value: 'flatten', label: 'Flatten folder', disabled: !hasSubfolders });
+    }
 
     async function onMarkRead() {
         const n = unread.length;
@@ -118,11 +122,13 @@ export function PageHeader({
                         onChange={(a) => (a === 'mark-read' ? onMarkRead() : onFlatten())}
                         aria-label="Actions"
                     />
-                    <BRButton
-                        text="New Folder"
-                        variant="secondary"
-                        onClick={() => openNewFolderModal(uid)}
-                    />
+                    {canManage && (
+                        <BRButton
+                            text="New Folder"
+                            variant="secondary"
+                            onClick={() => openNewFolderModal(uid)}
+                        />
+                    )}
                     <StateFilter />
                     <LayoutSelector />
                 </div>

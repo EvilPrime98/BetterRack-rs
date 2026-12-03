@@ -297,6 +297,7 @@
 
 .page[data-mode='horizontal'] .pageWrapper[data-snap] img {
     width: calc(100% * var(--reader-zoom, 1));
+    height: auto;
 }
 
 .page[data-mode='horizontal'] .pageWrapper::-webkit-scrollbar {

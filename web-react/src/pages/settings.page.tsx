@@ -12,11 +12,13 @@ import { BRCheckbox } from '@/components/br-checkbox/br-checkbox';
 import {
     clearRemoteServer,
     getStoredServerUrl,
+    isOnDeviceServer,
     isRemoteModeEnabled,
 } from '@/services/server-config.service';
 import { useLibraryStore } from '@/stores/library.store';
 import { useServerModalStore } from '@/stores/serverModal.store';
 import { useConfirmModalStore } from '@/stores/confirmModal.store';
+import { pickLibraryFolder } from '@/services/folder-picker.service';
 
 type SettingsDraft = Pick<
     IAppSettings,
@@ -48,7 +50,10 @@ function ServerSection() {
         <section className={styles.section}>
             <h2 className={styles.sectionTitle}>Server</h2>
 
-            <p className={styles.serverUrl}>{getStoredServerUrl() || 'No server configured'}</p>
+            <p className={styles.serverUrl}>
+                {getStoredServerUrl() ||
+                    (isOnDeviceServer() ? 'This device' : 'No server configured')}
+            </p>
 
             <p className={styles.serverKind}>
                 {remote ? 'Remote server' : 'Local server started by BetterRack'}
@@ -157,6 +162,18 @@ function LibraryFoldersSection({ outputDirs }: { outputDirs: string[] }) {
         addFolder(folderPath);
     }
 
+    async function onPickFolder() {
+        clearFolderError();
+        try {
+            const path = await pickLibraryFolder();
+            if (path) await addFolder(path);
+        } catch (e) {
+            const message = String(e);
+            setFolderError(message);
+            toast.error(message);
+        }
+    }
+
     return (
         <section className={`${styles.section}`}>
             <h2 className={styles.sectionTitle}>Library folders</h2>
@@ -177,19 +194,25 @@ function LibraryFoldersSection({ outputDirs }: { outputDirs: string[] }) {
             </ul>
 
             <div className={styles.addRow}>
-                <input
-                    type="text"
-                    className={styles.input}
-                    placeholder="Folder path"
-                    aria-label="Folder path"
-                    value={folderPath}
-                    onChange={(e) => setFolderPath(e.target.value)}
-                    onKeyDown={(e) => {
-                        if (e.key === 'Enter') onAddFolder();
-                    }}
-                />
+                {isOnDeviceServer() ? (
+                    <BRButton text="Add Folder" onClick={onPickFolder} />
+                ) : (
+                    <>
+                        <input
+                            type="text"
+                            className={styles.input}
+                            placeholder="Folder path"
+                            aria-label="Folder path"
+                            value={folderPath}
+                            onChange={(e) => setFolderPath(e.target.value)}
+                            onKeyDown={(e) => {
+                                if (e.key === 'Enter') onAddFolder();
+                            }}
+                        />
 
-                <BRButton text="Add Folder" onClick={onAddFolder} />
+                        <BRButton text="Add Folder" onClick={onAddFolder} />
+                    </>
+                )}
             </div>
 
             <p className={styles.errorText}>{folderError}</p>
