@@ -1,8 +1,7 @@
-import { toggleImmersiveMode } from '@/services/immersive.service';
-import { isAndroidPlatform } from '@/services/server-config.service';
+import { hasImmersiveMode, toggleImmersiveMode } from '@/services/immersive.service';
 
 export function toggleFullscreen(): void {
-    if (isAndroidPlatform()) toggleImmersiveMode();
+    if (hasImmersiveMode()) toggleImmersiveMode();
     else if (document.fullscreenElement) void document.exitFullscreen();
     else void document.documentElement.requestFullscreen();
 }
