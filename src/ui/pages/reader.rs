@@ -44,7 +44,9 @@ const TOOLBAR_HEIGHT: f32 = 56.0;
 const WHEEL_LINE_PX: f32 = 24.0;
 /// Time constant of the scroll easing: ~63 % of the remaining distance is covered per `TAU`.
 const SCROLL_TAU: f32 = 0.08;
-/// Horizontal mode fits a page to the width when fitting its height overflows by at most this much.
+/// Horizontal mode fits a page to the width when fitting its height leaves it between these
+/// fractions of the viewer's width.
+const MIN_SNAP_OVERFLOW: f32 = 0.9;
 const MAX_SNAP_OVERFLOW: f32 = 1.2;
 /// Touchpad scroll events closer together than this are one swipe, which turns at most one page.
 const SWIPE_GAP: std::time::Duration = std::time::Duration::from_millis(200);
@@ -62,11 +64,11 @@ pub fn page_width(zoom: f32, viewer_w: f32) -> f32 {
     (BASE_WIDTH * zoom).min(viewer_w.max(1.0))
 }
 
-/// `(width, height)` of a horizontal-mode page: it fills the viewer's height unless it only barely
-/// overflows the width, in which case it fills the width.
+/// `(width, height)` of a horizontal-mode page: it fills the viewer's height unless that nearly
+/// matches the viewer's width, in which case it fills the width.
 pub fn horizontal_page_size(aspect: f32, zoom: f32, viewer_w: f32, viewer_h: f32) -> (f32, f32) {
     let overflow = viewer_h / aspect / viewer_w.max(1.0);
-    let h = if overflow > 1.0 && overflow <= MAX_SNAP_OVERFLOW {
+    let h = if (MIN_SNAP_OVERFLOW..=MAX_SNAP_OVERFLOW).contains(&overflow) {
         viewer_w * aspect
     } else {
         viewer_h
@@ -1287,12 +1289,16 @@ mod tests {
     }
 
     #[test]
-    fn horizontal_page_fits_height_unless_it_barely_overflows() {
+    fn horizontal_page_fits_height_unless_it_nearly_matches_the_width() {
         assert_eq!(
             horizontal_page_size(1.5, 1.0, 1200.0, 900.0),
             (600.0, 900.0)
         );
         assert_eq!(horizontal_page_size(1.0, 1.0, 800.0, 900.0), (800.0, 800.0));
+        assert_eq!(
+            horizontal_page_size(1.0, 1.0, 1000.0, 900.0),
+            (1000.0, 1000.0)
+        );
         assert_eq!(
             horizontal_page_size(0.5, 2.0, 800.0, 900.0),
             (3600.0, 1800.0)
