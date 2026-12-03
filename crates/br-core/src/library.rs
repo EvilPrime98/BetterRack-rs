@@ -862,6 +862,7 @@ impl Library {
                 }
             },
         };
+        reject_device_folder(&base)?;
         std::fs::create_dir_all(resolve_in(name, &base))?;
         self.rescan()
     }
@@ -884,6 +885,8 @@ impl Library {
             }
             target.path
         };
+        reject_device_folder(&file.path)?;
+        reject_device_folder(&target_path)?;
         let name = basename(&file.path);
         let new_path = resolve_in(&name, &target_path);
 
@@ -936,12 +939,8 @@ impl Library {
                 folder.path
             }
         };
+        reject_device_folder(&base)?;
         let base = std::path::PathBuf::from(resolve_in(&base, &self.cwd));
-        if base.starts_with(crate::tree_fs::PREFIX) {
-            return Err(CoreError::Invalid(
-                "Flatten is not supported on this library folder.".into(),
-            ));
-        }
 
         let mut found = Vec::new();
         walk(
@@ -972,15 +971,24 @@ impl Library {
         if !folder.did {
             return Err(CoreError::Invalid("Target is not a folder.".into()));
         }
+        reject_device_folder(&folder.path)?;
         ignore_not_found(std::fs::remove_dir_all(&folder.path))?;
         self.rescan()
     }
 
     pub fn delete_file(&self, uid: &str) -> Result<()> {
         let file = self.file_entry(uid, "File not found.")?;
+        reject_device_folder(&file.path)?;
         ignore_not_found(std::fs::remove_file(&file.path))?;
         self.rescan()
     }
+}
+
+fn reject_device_folder(path: &str) -> Result<()> {
+    if Path::new(path).starts_with(crate::tree_fs::PREFIX) {
+        return Err(CoreError::DeviceFolder);
+    }
+    Ok(())
 }
 
 fn ignore_not_found(r: std::io::Result<()>) -> Result<()> {

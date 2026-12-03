@@ -7,7 +7,8 @@
 
 use crate::fs::{DirEntry, FileMeta, LibraryFs, ReadSeek, StdFs};
 use std::collections::HashMap;
-use std::io;
+use std::io::{self, Write};
+use std::path::Path;
 use std::sync::{Mutex, RwLock};
 
 pub const PREFIX: &str = "/saf";
@@ -25,6 +26,27 @@ pub trait DocumentProvider: Send + Sync {
     /// Children of the directory document `doc_id` inside the tree `tree`.
     fn children(&self, tree: &str, doc_id: &str) -> io::Result<Vec<Document>>;
     fn open(&self, tree: &str, doc_id: &str) -> io::Result<Box<dyn ReadSeek>>;
+
+    fn check_writable(&self, _tree: &str) -> io::Result<()> {
+        Err(io::ErrorKind::ReadOnlyFilesystem.into())
+    }
+    fn create_dir(&self, _tree: &str, _parent_id: &str, _name: &str) -> io::Result<String> {
+        Err(io::ErrorKind::Unsupported.into())
+    }
+    fn create_file(
+        &self,
+        _tree: &str,
+        _parent_id: &str,
+        _name: &str,
+    ) -> io::Result<(String, Box<dyn Write>)> {
+        Err(io::ErrorKind::Unsupported.into())
+    }
+    fn rename(&self, _tree: &str, _doc_id: &str, _name: &str) -> io::Result<()> {
+        Err(io::ErrorKind::Unsupported.into())
+    }
+    fn delete(&self, _tree: &str, _doc_id: &str) -> io::Result<()> {
+        Err(io::ErrorKind::Unsupported.into())
+    }
 }
 
 pub struct TreeFs<P> {
@@ -111,6 +133,60 @@ impl<P: DocumentProvider> TreeFs<P> {
         doc.map(|d| (key, Some(d))).ok_or_else(|| not_found(path))
     }
 
+    fn ensure_dir(&self, dir: &str) -> io::Result<(String, String)> {
+        let clean = dir.trim_end_matches('/');
+        let (key, below) = split(clean).ok_or_else(|| not_found(dir))?;
+        let mut id = self.root_doc(key)?;
+        let segments: Vec<&str> = clean.split('/').filter(|s| !s.is_empty()).collect();
+        for name in &segments[segments.len() - below..] {
+            if matches!(*name, "." | "..") {
+                return Err(not_found(dir));
+            }
+            id = self.child_dir(key, &id, name)?;
+        }
+        Ok((key.to_string(), id))
+    }
+
+    fn child_dir(&self, key: &str, parent_id: &str, name: &str) -> io::Result<String> {
+        let kids = self.provider.children(key, parent_id)?;
+        match kids.into_iter().find(|d| d.name == name) {
+            Some(d) if d.is_dir => Ok(d.id),
+            Some(_) => Err(io::Error::other(format!("not a directory: {name}"))),
+            None => self.provider.create_dir(key, parent_id, name),
+        }
+    }
+
+    fn copy_into(&self, key: &str, parent_id: &str, from: &Path) -> io::Result<()> {
+        for entry in std::fs::read_dir(from)? {
+            let entry = entry?;
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if entry.file_type()?.is_dir() {
+                let id = self.child_dir(key, parent_id, &name)?;
+                self.copy_into(key, &id, &entry.path())?;
+                continue;
+            }
+            let part = format!("{name}.part");
+            let existing = self.provider.children(key, parent_id)?;
+            if let Some(stale) = existing.iter().find(|d| d.name == part) {
+                self.provider.delete(key, &stale.id)?;
+            }
+            let (id, mut out) = self.provider.create_file(key, parent_id, &part)?;
+            let copied = std::fs::File::open(entry.path())
+                .and_then(|mut file| io::copy(&mut file, &mut out))
+                .and_then(|_| out.flush());
+            drop(out);
+            if let Err(e) = copied {
+                let _ = self.provider.delete(key, &id);
+                return Err(e);
+            }
+            if let Some(old) = existing.iter().find(|d| d.name == name && !d.is_dir) {
+                self.provider.delete(key, &old.id)?;
+            }
+            self.provider.rename(key, &id, &name)?;
+        }
+        Ok(())
+    }
+
     fn list(&self, dir: &str) -> io::Result<Vec<DirEntry>> {
         let dir = dir.trim_end_matches('/');
         let (key, doc) = self.document(dir)?;
@@ -143,6 +219,27 @@ impl<P: DocumentProvider> TreeFs<P> {
 }
 
 impl<P: DocumentProvider> LibraryFs for TreeFs<P> {
+    fn is_virtual(&self, dir: &str) -> bool {
+        split(dir).is_some()
+    }
+
+    fn check_writable(&self, dir: &str) -> io::Result<()> {
+        let (key, _) = split(dir).ok_or_else(|| not_found(dir))?;
+        self.root_doc(key)?;
+        self.provider.check_writable(key)
+    }
+
+    fn publish(&self, staged: &Path, dir: &str) -> io::Result<()> {
+        let (key, id) = self.ensure_dir(dir)?;
+        let result = self.copy_into(&key, &id, staged);
+        let prefix = format!("{}/", dir.trim_end_matches('/'));
+        self.seen
+            .lock()
+            .unwrap()
+            .retain(|p, _| !p.starts_with(&prefix));
+        result
+    }
+
     fn list_dir(&self, dir: &str) -> io::Result<Vec<DirEntry>> {
         if dir.starts_with(PREFIX) {
             self.list(dir)
@@ -245,6 +342,68 @@ mod tests {
             io::ErrorKind::NotFound
         );
         assert!(fs.stat("/saf/other/Comics").is_err());
+    }
+
+    struct Disk;
+    impl DocumentProvider for Disk {
+        fn children(&self, _: &str, id: &str) -> io::Result<Vec<Document>> {
+            Ok(std::fs::read_dir(id)?
+                .map(|e| {
+                    let e = e.unwrap();
+                    let path = e.path().to_string_lossy().into_owned();
+                    let name = e.file_name().to_string_lossy().into_owned();
+                    doc(&path, &name, e.path().is_dir(), 0)
+                })
+                .collect())
+        }
+        fn open(&self, _: &str, id: &str) -> io::Result<Box<dyn ReadSeek>> {
+            Ok(Box::new(std::fs::File::open(id)?))
+        }
+        fn create_dir(&self, _: &str, parent: &str, name: &str) -> io::Result<String> {
+            let path = Path::new(parent).join(name);
+            std::fs::create_dir(&path)?;
+            Ok(path.to_string_lossy().into_owned())
+        }
+        fn create_file(
+            &self,
+            _: &str,
+            parent: &str,
+            name: &str,
+        ) -> io::Result<(String, Box<dyn Write>)> {
+            let path = Path::new(parent).join(name);
+            let file = std::fs::File::create_new(&path)?;
+            Ok((path.to_string_lossy().into_owned(), Box::new(file)))
+        }
+        fn rename(&self, _: &str, id: &str, name: &str) -> io::Result<()> {
+            std::fs::rename(id, Path::new(id).with_file_name(name))
+        }
+        fn delete(&self, _: &str, id: &str) -> io::Result<()> {
+            std::fs::remove_file(id)
+        }
+    }
+
+    #[test]
+    fn publish_creates_folders_and_replaces_files() {
+        let staged = tempfile::tempdir().unwrap();
+        std::fs::create_dir(staged.path().join("Series")).unwrap();
+        std::fs::write(staged.path().join("Series/a.cbz"), b"new").unwrap();
+        let tree = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(tree.path().join("Sub/Series")).unwrap();
+        std::fs::write(tree.path().join("Sub/Series/a.cbz"), b"old").unwrap();
+        std::fs::write(tree.path().join("Sub/Series/a.cbz.part"), b"stale").unwrap();
+
+        let fs = TreeFs::new(Disk);
+        let root = fs.register("k1", "Comics", &tree.path().to_string_lossy());
+        fs.publish(staged.path(), &format!("{root}/Sub")).unwrap();
+        fs.publish(staged.path(), &format!("{root}/Missing"))
+            .unwrap();
+
+        for dir in ["Sub", "Missing"] {
+            let series = tree.path().join(dir).join("Series");
+            assert_eq!(std::fs::read(series.join("a.cbz")).unwrap(), b"new");
+            assert_eq!(std::fs::read_dir(series).unwrap().count(), 1);
+        }
+        assert!(fs.publish(staged.path(), &format!("{root}/..")).is_err());
     }
 
     #[test]

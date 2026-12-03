@@ -2,6 +2,7 @@
 //! files, cancellation and pack extraction. Progress is reported with the `StoreProgressEvent`
 //! union the clients already parse (`type` plus camelCase fields, `receivedMB`/`totalMB` as text).
 
+use crate::fs::LibraryFs;
 use crate::pack::{PackAction, PackExtractor};
 use crate::rotating_fetch::{ABORT_MESSAGE, FetchError, RotatingFetch, abortable_sleep};
 use futures_util::StreamExt;
@@ -146,6 +147,15 @@ pub struct Downloader {
     retry: RetryOpts,
     pixeldrain_host: String,
     prefs: Option<Arc<crate::settings::Preferences>>,
+    staging: Option<(Arc<dyn LibraryFs>, PathBuf)>,
+}
+
+struct Staged(PathBuf);
+
+impl Drop for Staged {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
 }
 
 /// JS `Number.prototype.toFixed(1)` of `bytes` expressed in MiB (round half up on exact ties).
@@ -255,7 +265,14 @@ impl Downloader {
             retry,
             pixeldrain_host: pixeldrain_host.to_string(),
             prefs: None,
+            staging: None,
         }
+    }
+
+    pub fn with_staging(mut self, fs: Arc<dyn LibraryFs>, dir: PathBuf) -> Self {
+        let _ = std::fs::remove_dir_all(&dir);
+        self.staging = Some((fs, dir));
+        self
     }
 
     pub fn with_prefs(mut self, prefs: Arc<crate::settings::Preferences>) -> Self {
@@ -364,6 +381,24 @@ impl Downloader {
         req: &DownloadRequest,
         on_progress: &ProgressCb,
     ) -> Result<PathBuf, DlError> {
+        let target = req.output_dir.to_string_lossy().into_owned();
+        let publish_to = self
+            .staging
+            .as_ref()
+            .filter(|(fs, _)| fs.is_virtual(&target));
+        let staged = match publish_to {
+            Some((fs, dir)) => {
+                let (fs, target) = (fs.clone(), target.clone());
+                tokio::task::spawn_blocking(move || fs.check_writable(&target))
+                    .await
+                    .map_err(|e| DlError::Failed(e.to_string()))?
+                    .map_err(|e| DlError::Failed(e.to_string()))?;
+                Some(Staged(dir.join(format!("{:016x}", fastrand::u64(..)))))
+            }
+            None => None,
+        };
+        let work_dir = staged.as_ref().map_or(req.output_dir.as_path(), |s| &s.0);
+
         let mut last_err = None;
         let mut dest = None;
         for attempt in 0..=self.retry.max_retries {
@@ -381,7 +416,7 @@ impl Downloader {
                     return Err(DlError::Aborted);
                 }
             }
-            match self.stream_to_disk(req, on_progress).await {
+            match self.stream_to_disk(req, work_dir, on_progress).await {
                 Ok(d) => {
                     dest = Some(d);
                     last_err = None;
@@ -415,9 +450,18 @@ impl Downloader {
             return Err(DlError::Aborted);
         }
 
-        dest = self
-            .unpack(dest, &req.output_dir, &req.title, on_progress)
-            .await;
+        dest = self.unpack(dest, work_dir, &req.title, on_progress).await;
+
+        if let Some((fs, _)) = publish_to {
+            let (fs, from) = (fs.clone(), work_dir.to_path_buf());
+            if let Ok(relative) = dest.strip_prefix(work_dir) {
+                dest = req.output_dir.join(relative);
+            }
+            tokio::task::spawn_blocking(move || fs.publish(&from, &target))
+                .await
+                .map_err(|e| DlError::Failed(e.to_string()))?
+                .map_err(|e| DlError::Failed(format!("Could not save to the folder: {e}")))?;
+        }
 
         on_progress(ProgressEvent::Done { filename });
         Ok(dest)
@@ -479,6 +523,7 @@ impl Downloader {
     async fn stream_to_disk(
         &self,
         req: &DownloadRequest,
+        output_dir: &Path,
         on_progress: &ProgressCb,
     ) -> Result<PathBuf, DlError> {
         let mut status_retries = 0;
@@ -527,7 +572,7 @@ impl Downloader {
         };
 
         let filename = self.resolve_filename(&meta, req);
-        let dest = req.output_dir.join(&filename);
+        let dest = output_dir.join(&filename);
         let in_flight = PathBuf::from(format!("{}{IN_FLIGHT_SUFFIX}", dest.display()));
         let total: u64 = meta
             .headers
@@ -537,7 +582,7 @@ impl Downloader {
             .unwrap_or(0);
         let total_mb = mb_text(total);
 
-        tokio::fs::create_dir_all(&req.output_dir)
+        tokio::fs::create_dir_all(output_dir)
             .await
             .map_err(|e| DlError::Failed(e.to_string()))?;
 

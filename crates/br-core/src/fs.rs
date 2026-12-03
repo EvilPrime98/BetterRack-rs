@@ -34,6 +34,18 @@ pub trait LibraryFs: Send + Sync {
         self.open(path)?.read_to_end(&mut buf)?;
         Ok(buf)
     }
+
+    fn is_virtual(&self, _dir: &str) -> bool {
+        false
+    }
+
+    fn check_writable(&self, _dir: &str) -> std::io::Result<()> {
+        Ok(())
+    }
+
+    fn publish(&self, _staged: &Path, _dir: &str) -> std::io::Result<()> {
+        Err(std::io::ErrorKind::Unsupported.into())
+    }
 }
 
 #[derive(Debug, Default, Clone, Copy)]

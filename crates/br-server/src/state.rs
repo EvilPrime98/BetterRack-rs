@@ -119,7 +119,8 @@ impl AppState {
                 net.download_retry,
                 &pd_hostname,
             )
-            .with_prefs(prefs.clone()),
+            .with_prefs(prefs.clone())
+            .with_staging(archives.fs().clone(), config.data_dir.join("staging")),
         );
         let jobs = Arc::new(jobs);
         let library = Arc::new(library);
