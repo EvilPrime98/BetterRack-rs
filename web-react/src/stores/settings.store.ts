@@ -20,7 +20,7 @@ export const useSettingsStore = create<ISettingsStore>((set) => ({
         outputDirs: [],
         apiUrl: '',
         downloadDir: '',
-        wikiSearch: false,
+        identifySource: 'wiki',
         rescanOnStartup: true,
         rotatingFetch: false,
     },

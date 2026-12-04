@@ -102,7 +102,7 @@ async fn harness(wiki_search: bool) -> Harness {
     state
         .prefs
         .update_app_settings(
-            json!({ "outputDirs": [lib.path().to_string_lossy()], "wikiSearch": wiki_search })
+            json!({ "outputDirs": [lib.path().to_string_lossy()], "identifySource": if wiki_search { "wiki" } else { "comicinfo" } })
                 .as_object()
                 .unwrap(),
         )
@@ -237,7 +237,7 @@ async fn comic_lookup_returns_what_better_wiki_returned() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn identify_falls_back_to_the_wiki_only_when_wiki_search_is_on() {
+async fn identify_asks_the_wiki_only_when_it_is_the_source() {
     let off = harness(false).await;
     let (_, v) = off
         .get(&format!("/api/library/{}/identify", off.uid(HULK)))

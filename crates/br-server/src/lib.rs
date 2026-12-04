@@ -6,6 +6,7 @@ pub mod downloaded;
 pub mod error;
 pub mod http_cache;
 pub mod library;
+pub mod metron;
 pub mod middleware;
 pub mod migrate;
 pub mod pull_list;
@@ -116,6 +117,13 @@ pub fn app_with_web(state: AppState, web_dir: Option<PathBuf>) -> Router {
             "/api/library/{uid}/identify/reset",
             post(library::reidentify_file),
         )
+        .route("/api/library/{uid}/comicinfo", get(library::comic_info))
+        .route("/api/metron", get(metron::status))
+        .route(
+            "/api/metron/key",
+            axum::routing::put(metron::set_key).delete(metron::remove_key),
+        )
+        .route("/api/metron/comics", get(metron::comics))
         .route("/api/bookmarks", get(bookmarks::list).post(bookmarks::add))
         .route(
             "/api/bookmarks/{key}",

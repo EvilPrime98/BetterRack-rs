@@ -51,24 +51,24 @@ async fn settings_round_trip_and_output_dirs_are_protected() {
     let (_, v) = json_call(&h, "GET", "/api/settings", None).await;
     assert_eq!(
         v,
-        json!({"outputDirs": [], "apiUrl": "", "downloadDir": "", "wikiSearch": false, "rescanOnStartup": false, "rotatingFetch": false})
+        json!({"outputDirs": [], "apiUrl": "", "downloadDir": "", "identifySource": "wiki", "rescanOnStartup": false, "rotatingFetch": false})
     );
 
     let (s, v) = json_call(
         &h,
         "PUT",
         "/api/settings",
-        Some(json!({"apiUrl": "https://x.test", "wikiSearch": true, "outputDirs": ["C:\\evil"]})),
+        Some(json!({"apiUrl": "https://x.test", "identifySource": "comicinfo", "outputDirs": ["C:\\evil"]})),
     )
     .await;
     assert_eq!(s, StatusCode::OK);
     assert_eq!(
         (
             v["apiUrl"].as_str(),
-            v["wikiSearch"].as_bool(),
+            v["identifySource"].as_str(),
             v["outputDirs"].as_array().unwrap().len()
         ),
-        (Some("https://x.test"), Some(true), 0)
+        (Some("https://x.test"), Some("comicinfo"), 0)
     );
 
     let (s, t) = call(&h, "PUT", "/api/settings", None).await;

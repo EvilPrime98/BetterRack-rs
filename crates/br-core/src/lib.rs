@@ -13,6 +13,8 @@ pub mod error;
 pub mod fs;
 pub mod jobs;
 pub mod library;
+pub mod matching;
+pub mod metron;
 pub mod pack;
 pub mod pixeldrain;
 pub mod rotating_fetch;

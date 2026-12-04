@@ -10,6 +10,8 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use br_core::jobs::{JobRequest, JobState};
 use br_core::library::{LibraryEntry, parse_page_option};
+use br_core::metron::Pending;
+use br_core::settings::IdentifySource;
 use br_core::{CoreError, Result as CoreResult};
 use serde_json::{Map, Value, json};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -325,25 +327,68 @@ pub async fn unidentify_file(State(s): State<AppState>, body: Bytes) -> Response
     .await
 }
 
+fn pick(s: &AppState, fields: &Map<String, Value>) -> CoreResult<Response> {
+    let source = match fields.get("source").filter(|v| !v.is_null()) {
+        None => Some(IdentifySource::Wiki),
+        Some(v) => v.as_str().and_then(IdentifySource::parse),
+    };
+    let Some(source) = source else {
+        return Ok(fail(
+            StatusCode::BAD_REQUEST,
+            "Unknown identification source.",
+        ));
+    };
+    let uid = str_field(fields, "fileUid");
+    let missing = |what: &str| {
+        fail(
+            StatusCode::BAD_REQUEST,
+            &format!("A file uid and {what} are required."),
+        )
+    };
+    let comic = match source {
+        IdentifySource::Wiki => {
+            if uid.is_empty() || !truthy(fields.get("comic")) {
+                return Ok(missing("comic"));
+            }
+            fields.get("comic").cloned().unwrap_or(Value::Null)
+        }
+        IdentifySource::Comicinfo => match s.library.comic_info_comic(uid)? {
+            Some(comic) => comic,
+            None => {
+                return Ok(fail(
+                    StatusCode::BAD_REQUEST,
+                    "This file has no ComicInfo.xml.",
+                ));
+            }
+        },
+        IdentifySource::Metron => {
+            let Some(id) = fields.get("id").and_then(Value::as_u64) else {
+                return Ok(missing("id"));
+            };
+            match s.metron.comic(id) {
+                Ok(comic) => comic,
+                Err(e) => return Ok(crate::metron::manual_error(s, e).into_response()),
+            }
+        }
+    };
+    s.library.commit_identify(uid, comic.clone(), source)?;
+    let mut body = json!({ "error": false, "message": "File identified successfully." });
+    if source != IdentifySource::Wiki {
+        body["comic"] = comic;
+        body["metaSource"] = source.as_str().into();
+    }
+    Ok(reply(StatusCode::OK, body))
+}
+
 pub async fn commit_identify(State(s): State<AppState>, body: Bytes) -> Response {
     const MESSAGE: &str = "There was an issue identifying the file. Please, try again later.";
-    let result = model_now(s, move |s| -> CoreResult<Option<()>> {
+    let result = model_now(s, move |s| {
         let fields = body_object(&body).ok_or_else(|| CoreError::Invalid("invalid body".into()))?;
-        if !truthy(fields.get("fileUid")) || !truthy(fields.get("comic")) {
-            return Ok(None);
-        }
-        let uid = fields.get("fileUid").and_then(Value::as_str).unwrap_or("");
-        s.library
-            .commit_identify(uid, fields.get("comic").cloned().unwrap_or(Value::Null))?;
-        Ok(Some(()))
+        pick(s, &fields)
     })
     .await;
     match result {
-        Some(Ok(Some(()))) => ok("File identified successfully."),
-        Some(Ok(None)) => fail(
-            StatusCode::BAD_REQUEST,
-            "A file uid and comic are required.",
-        ),
+        Some(Ok(response)) => response,
         Some(Err(e)) => {
             tracing::error!(err = %e, "failed to identify file");
             server_error(MESSAGE)
@@ -352,9 +397,25 @@ pub async fn commit_identify(State(s): State<AppState>, body: Bytes) -> Response
     }
 }
 
-/// `{ identified, comic, metaSource }` with the `undefined` ones left out.
-fn identification(entry: &LibraryEntry) -> Value {
+pub async fn comic_info(State(s): State<AppState>, Path(uid): Path<String>) -> Response {
+    match model(s, move |s| s.library.comic_info_comic(&uid)).await {
+        Some(Ok(comic)) => reply(StatusCode::OK, json!({ "comic": comic })),
+        Some(Err(e)) => server_error(&e.to_string()),
+        None => server_error("Internal Server Error"),
+    }
+}
+
+/// `{ identified, comic, metaSource }` with the `undefined` ones left out, plus `queued` or
+/// `paused` while Metron has not answered yet.
+fn identification(entry: &LibraryEntry, pending: Option<Pending>) -> Value {
     let mut m = Map::new();
+    if let Some(pending) = pending.filter(|_| entry.identified.is_none()) {
+        let key = match pending {
+            Pending::Queued => "queued",
+            Pending::Paused => "paused",
+        };
+        m.insert(key.into(), true.into());
+    }
     if let Some(v) = entry.identified {
         m.insert("identified".into(), v.into());
     }
@@ -369,15 +430,17 @@ fn identification(entry: &LibraryEntry) -> Value {
 
 async fn identify_with(s: AppState, uid: String, reset: bool, fallback: &'static str) -> Response {
     let result = model(s, move |s| {
-        if reset {
+        let entry = if reset {
             s.library.reidentify_file(&uid)
         } else {
             s.library.identify(&uid)
-        }
+        };
+        entry.map(|entry| (entry, s.library.pending(&uid)))
     })
     .await;
     match result {
-        Some(Ok(entry)) => reply(StatusCode::OK, identification(&entry)),
+        Some(Ok((entry, pending))) => reply(StatusCode::OK, identification(&entry, pending)),
+        Some(Err(e @ CoreError::Metron(_))) => fail(StatusCode::CONFLICT, &e.to_string()),
         Some(Err(e)) => {
             tracing::error!(err = %e, "{fallback}");
             server_error(&e.to_string())
@@ -434,7 +497,7 @@ fn job_reply(status: StatusCode, job: &br_core::jobs::Job) -> Response {
 
 /// `runIdentifyLibrary`: identify every file on a blocking thread, mirroring progress into the job.
 fn run_identify_library(s: AppState, job_id: String) {
-    tokio::task::spawn_blocking(move || {
+    std::thread::spawn(move || {
         let set = |state: JobState, progress: Option<Value>| {
             if let Err(e) = s.jobs.update(&job_id, state, progress) {
                 tracing::error!(err = %e, "failed to update identify job");

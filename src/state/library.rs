@@ -340,6 +340,17 @@ impl LibraryStore {
         );
     }
 
+    pub fn identification_changed(&mut self, cx: &mut Context<Self>) {
+        self.invalidate();
+        cx.spawn(async move |this, cx| {
+            cx.update(clear_identify_states);
+            if let Err(e) = Self::load(&this, cx).await {
+                cx.update(|cx| toast::error(cx, e));
+            }
+        })
+        .detach();
+    }
+
     pub fn rescan_task(&mut self, cx: &mut Context<Self>) -> Task<bool> {
         cx.spawn(async move |this, cx| Self::rescan(&this, cx).await)
     }

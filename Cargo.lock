@@ -884,6 +884,7 @@ version = "0.1.0"
 dependencies = [
  "axum",
  "br-core",
+ "br-metron",
  "br-wiki",
  "futures-util",
  "image",
