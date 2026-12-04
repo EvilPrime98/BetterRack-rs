@@ -1,0 +1,8 @@
+{
+  "extends": "./tsconfig.app.json",
+  "compilerOptions": {
+    "tsBuildInfoFile": "./node_modules/.tmp/tsconfig.shot.tsbuildinfo",
+    "types": ["node", "vite/client"]
+  },
+  "include": ["shot", "src/env.d.ts"]
+}

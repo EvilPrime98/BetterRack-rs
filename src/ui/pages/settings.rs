@@ -25,15 +25,15 @@ use crate::ui::icons::{Icon, icon};
 use crate::ui::modals;
 use crate::ui::{theme, toast};
 
-const STRETCH_PAGES_TIP: &str = "In horizontal reading modes, slightly stretch pages that nearly match the screen, hiding the side strips. Applies immediately.";
-const SOURCE_TIP: &str = "Only the chosen source is used. Comics already identified keep their metadata until you re-identify them.";
+const STRETCH_PAGES_HINT: &str = "In horizontal reading modes, slightly stretch pages that nearly match the screen, hiding the side strips.";
+const SOURCE_HINT: &str = "Only the chosen source is used. Comics already identified keep their metadata until you re-identify them.";
 const SOURCES: [(IdentifySource, &str); 3] = [
     (IdentifySource::Wiki, "Wiki"),
     (IdentifySource::Metron, "Metron"),
     (IdentifySource::Comicinfo, "ComicInfo.xml"),
 ];
 
-const ROTATING_FETCH_TIP: &str = "Send every download through the rotating fetch (changing identity per attempt). When off, only PixelDrain hosts use it.";
+const ROTATING_FETCH_HINT: &str = "Send every download through the rotating fetch (changing identity per attempt). When off, only PixelDrain hosts use it.";
 
 /// Popup shown while hovering an option.
 pub(crate) struct HoverTip(pub(crate) SharedString);
@@ -340,7 +340,7 @@ impl SettingsPage {
         .detach();
     }
 
-    fn section(title: &'static str) -> gpui::Div {
+    fn section(title: &'static str, description: &'static str) -> gpui::Div {
         div()
             .flex()
             .flex_col()
@@ -352,11 +352,43 @@ impl SettingsPage {
             .bg(gpui::rgba(0xffffff0b))
             .child(
                 div()
-                    .text_size(px(15.0))
-                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .text_color(theme::text())
-                    .child(title),
+                    .flex()
+                    .flex_col()
+                    .gap(px(4.0))
+                    .child(
+                        div()
+                            .text_size(px(15.0))
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .text_color(theme::text())
+                            .child(title),
+                    )
+                    .child(Self::hint(description)),
             )
+    }
+
+    fn hint(text: &'static str) -> gpui::Div {
+        div()
+            .text_size(px(12.0))
+            .text_color(rgb(0x9a9a9a))
+            .child(text)
+    }
+
+    fn option(check: impl IntoElement, hint: &'static str) -> gpui::Div {
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(4.0))
+            .child(div().flex().child(check))
+            .child(Self::hint(hint).pl(px(24.0)))
+    }
+
+    fn is_dirty(&self, cx: &Context<Self>) -> bool {
+        let s = &self.stores.settings.read(cx).settings;
+        self.api_url.read(cx).value().to_string() != s.api_url
+            || self.download_dir.read(cx).value().to_string() != s.download_dir
+            || self.identify_source != s.identify_source
+            || self.rescan_on_startup != s.rescan_on_startup
+            || self.rotating_fetch != s.rotating_fetch
     }
 
     fn label(text: &'static str) -> impl IntoElement {
@@ -394,7 +426,7 @@ impl Render for SettingsPage {
 
         let remote = server_config::current().remote;
         let native_picker = server_config::has_native_folder_picker();
-        let server = Self::section("Server")
+        let server = Self::section("Server", "The server this app talks to.")
             .child(div().text_size(px(13.0)).text_color(rgb(0xb8b8b8)).child(
                 server_url.map(SharedString::from).unwrap_or_else(|| "No server configured".into()),
             ))
@@ -438,7 +470,7 @@ impl Render for SettingsPage {
                     }),
             );
 
-        let downloads = Self::section("Downloads")
+        let downloads = Self::section("Downloads", "Where and how comics are downloaded.")
             .child(Self::label("Download folder"))
             .child(
                 div()
@@ -458,20 +490,17 @@ impl Render for SettingsPage {
                         ))
                     }),
             )
-            .child(
-                div()
-                    .id("rotating-fetch-tip")
-                    .self_start()
-                    .tooltip(|_, cx| cx.new(|_| HoverTip(ROTATING_FETCH_TIP.into())).into())
-                    .child(checkbox(
-                        "rotating-fetch",
-                        "Rotate identity",
-                        self.rotating_fetch,
-                        cx.listener_toggle(|this, on, _| this.rotating_fetch = on),
-                    )),
-            );
+            .child(Self::option(
+                checkbox(
+                    "rotating-fetch",
+                    "Rotate identity",
+                    self.rotating_fetch,
+                    cx.listener_toggle(|this, on, _| this.rotating_fetch = on),
+                ),
+                ROTATING_FETCH_HINT,
+            ));
 
-        let store = Self::section("Store configuration")
+        let store = Self::section("Store configuration", "The API the store reads from.")
             .child(Self::label("API URL"))
             .child(div().flex().child(Self::field(&self.api_url)));
 
@@ -479,7 +508,7 @@ impl Render for SettingsPage {
             let p = &self.stores.prefs.read(cx).prefs;
             (p.local_tabs, p.stretch_pages)
         };
-        let reader = Self::section("Reader")
+        let reading = Self::section("Reading", "Changes apply immediately.")
             .child(checkbox(
                 "local-tabs",
                 "Open local files in tabs",
@@ -490,22 +519,19 @@ impl Render for SettingsPage {
                         .update(cx, |p, cx| p.update(cx, |p| p.local_tabs = on));
                 }),
             ))
-            .child(
-                div()
-                    .id("stretch-pages-tip")
-                    .self_start()
-                    .tooltip(|_, cx| cx.new(|_| HoverTip(STRETCH_PAGES_TIP.into())).into())
-                    .child(checkbox(
-                        "stretch-pages",
-                        "Stretch pages to fill the screen",
-                        stretch_pages,
-                        cx.listener_toggle(|this, on, cx| {
-                            this.stores
-                                .prefs
-                                .update(cx, |p, cx| p.update(cx, |p| p.stretch_pages = on));
-                        }),
-                    )),
-            );
+            .child(Self::option(
+                checkbox(
+                    "stretch-pages",
+                    "Stretch pages to fill the screen",
+                    stretch_pages,
+                    cx.listener_toggle(|this, on, cx| {
+                        this.stores
+                            .prefs
+                            .update(cx, |p, cx| p.update(cx, |p| p.stretch_pages = on));
+                    }),
+                ),
+                STRETCH_PAGES_HINT,
+            ));
 
         let folder_rows: Vec<gpui::AnyElement> = if output_dirs.is_empty() {
             vec![
@@ -556,36 +582,45 @@ impl Render for SettingsPage {
                 .collect()
         };
 
-        let folders = Self::section("Library folders")
-            .children(folder_rows)
-            .child(
-                div()
-                    .flex()
-                    .gap(px(8.0))
-                    .child(Self::field(&self.folder_path))
-                    .when(native_picker, |s| {
-                        s.child(button(
-                            "browse-library",
-                            "Browse…",
-                            ButtonVariant::Secondary,
-                            cx.listener(|this, _, _, cx| {
-                                this.browse(cx, |this, path, cx| this.add_folder(path, cx))
-                            }),
-                        ))
-                    })
-                    .child(button(
-                        "add-library",
-                        "Add Folder",
-                        ButtonVariant::Classic,
-                        cx.listener(|this, _, _, cx| this.add_folder_from_field(cx)),
-                    )),
-            )
-            .child(
-                div()
-                    .text_size(px(12.0))
-                    .text_color(theme::error())
-                    .child(self.folder_error.clone()),
-            );
+        let folders = Self::section(
+            "Library folders",
+            "Folders are added and removed right away.",
+        )
+        .children(folder_rows)
+        .child(
+            div()
+                .flex()
+                .gap(px(8.0))
+                .child(Self::field(&self.folder_path))
+                .when(native_picker, |s| {
+                    s.child(button(
+                        "browse-library",
+                        "Browse…",
+                        ButtonVariant::Secondary,
+                        cx.listener(|this, _, _, cx| {
+                            this.browse(cx, |this, path, cx| this.add_folder(path, cx))
+                        }),
+                    ))
+                })
+                .child(button(
+                    "add-library",
+                    "Add Folder",
+                    ButtonVariant::Secondary,
+                    cx.listener(|this, _, _, cx| this.add_folder_from_field(cx)),
+                )),
+        )
+        .child(
+            div()
+                .text_size(px(12.0))
+                .text_color(theme::error())
+                .child(self.folder_error.clone()),
+        )
+        .child(checkbox(
+            "rescan",
+            "Re-scan on start up",
+            self.rescan_on_startup,
+            cx.listener_toggle(|this, on, _| this.rescan_on_startup = on),
+        ));
 
         let saved_source = self.stores.settings.read(cx).settings.identify_source;
         let sources = div()
@@ -593,7 +628,6 @@ impl Render for SettingsPage {
             .self_start()
             .flex()
             .gap(px(8.0))
-            .tooltip(|_, cx| cx.new(|_| HoverTip(SOURCE_TIP.into())).into())
             .children(SOURCES.map(|(source, label)| {
                 let active = source == self.identify_source;
                 let locked = source == IdentifySource::Metron
@@ -659,7 +693,7 @@ impl Render for SettingsPage {
                     .child(key_note),
             );
 
-        let identification = Self::section("Identification")
+        let identification = Self::section("Identification", "Where comic metadata comes from.")
             .child(
                 div()
                     .flex()
@@ -667,6 +701,7 @@ impl Render for SettingsPage {
                     .gap(px(10.0))
                     .child(Self::label("Identify comics with"))
                     .child(sources)
+                    .child(Self::hint(SOURCE_HINT))
                     .child(metron)
                     .child(div().flex().child(button(
                         "reidentify-all",
@@ -689,14 +724,9 @@ impl Render for SettingsPage {
                             );
                         }),
                     ))),
-            )
-            .child(checkbox(
-                "rescan",
-                "Re-scan on start up",
-                self.rescan_on_startup,
-                cx.listener_toggle(|this, on, _| this.rescan_on_startup = on),
-            ));
+            );
 
+        let unsaved = self.settings_error.is_empty() && self.is_dirty(cx);
         let header = div()
             .flex()
             .flex_none()
@@ -725,6 +755,20 @@ impl Render for SettingsPage {
                             .text_color(theme::error())
                             .child(self.settings_error.clone()),
                     )
+                    .when(unsaved, |s| {
+                        s.child(
+                            div()
+                                .px(px(12.0))
+                                .py(px(5.0))
+                                .rounded_full()
+                                .border_1()
+                                .border_color(gpui::rgba(0x34c3d159))
+                                .bg(gpui::rgba(0x34c3d11f))
+                                .text_size(px(12.0))
+                                .text_color(theme::accent())
+                                .child("Unsaved changes"),
+                        )
+                    })
                     .child(button(
                         "save",
                         "Save",
@@ -751,31 +795,17 @@ impl Render for SettingsPage {
                     .child(
                         div()
                             .flex()
-                            .flex_wrap()
+                            .flex_col()
                             .gap(px(16.0))
-                            .items_start()
-                            .child(
-                                div()
-                                    .flex()
-                                    .flex_col()
-                                    .gap(px(16.0))
-                                    .flex_1()
-                                    .min_w(px(340.0))
-                                    .child(server)
-                                    .child(downloads)
-                                    .child(reader)
-                                    .child(store),
-                            )
-                            .child(
-                                div()
-                                    .flex()
-                                    .flex_col()
-                                    .gap(px(16.0))
-                                    .flex_1()
-                                    .min_w(px(340.0))
-                                    .child(folders)
-                                    .child(identification),
-                            ),
+                            .w_full()
+                            .max_w(px(920.0))
+                            .mx_auto()
+                            .child(folders)
+                            .child(identification)
+                            .child(reading)
+                            .child(downloads)
+                            .child(store)
+                            .child(server),
                     ),
             )
     }
