@@ -24,6 +24,7 @@ use crate::ui::icons::{Icon, icon};
 use crate::ui::modals;
 use crate::ui::{theme, toast};
 
+const STRETCH_PAGES_TIP: &str = "In horizontal reading modes, slightly stretch pages that nearly match the screen, hiding the side strips. Applies immediately.";
 const WIKI_SEARCH_TIP: &str = "Comics are always identified from ComicInfo.xml. When enabled, comics without it are looked up on the wiki.";
 
 const ROTATING_FETCH_TIP: &str = "Send every download through the rotating fetch (changing identity per attempt). When off, only PixelDrain hosts use it.";
@@ -374,7 +375,7 @@ impl Render for SettingsPage {
                         "rotating-fetch",
                         "Rotate identity",
                         self.rotating_fetch,
-                        cx.listener_toggle(|this, on| this.rotating_fetch = on),
+                        cx.listener_toggle(|this, on, _| this.rotating_fetch = on),
                     )),
             );
 
@@ -382,21 +383,37 @@ impl Render for SettingsPage {
             .child(Self::label("API URL"))
             .child(div().flex().child(Self::field(&self.api_url)));
 
-        let local_tabs = self.stores.prefs.read(cx).prefs.local_tabs;
-        let this = cx.entity();
-        let reader = Self::section("Reader").child(checkbox(
-            "local-tabs",
-            "Open local files in tabs",
-            local_tabs,
-            move |on, _, cx| {
-                this.update(cx, |page, cx| {
-                    page.stores
+        let (local_tabs, stretch_pages) = {
+            let p = &self.stores.prefs.read(cx).prefs;
+            (p.local_tabs, p.stretch_pages)
+        };
+        let reader = Self::section("Reader")
+            .child(checkbox(
+                "local-tabs",
+                "Open local files in tabs",
+                local_tabs,
+                cx.listener_toggle(|this, on, cx| {
+                    this.stores
                         .prefs
                         .update(cx, |p, cx| p.update(cx, |p| p.local_tabs = on));
-                    cx.notify();
-                })
-            },
-        ));
+                }),
+            ))
+            .child(
+                div()
+                    .id("stretch-pages-tip")
+                    .self_start()
+                    .tooltip(|_, cx| cx.new(|_| HoverTip(STRETCH_PAGES_TIP.into())).into())
+                    .child(checkbox(
+                        "stretch-pages",
+                        "Stretch pages to fill the screen",
+                        stretch_pages,
+                        cx.listener_toggle(|this, on, cx| {
+                            this.stores
+                                .prefs
+                                .update(cx, |p, cx| p.update(cx, |p| p.stretch_pages = on));
+                        }),
+                    )),
+            );
 
         let folder_rows: Vec<gpui::AnyElement> = if output_dirs.is_empty() {
             vec![
@@ -495,7 +512,7 @@ impl Render for SettingsPage {
                                 "wiki-search",
                                 "Search the wiki for metadata",
                                 self.wiki_search,
-                                cx.listener_toggle(|this, on| this.wiki_search = on),
+                                cx.listener_toggle(|this, on, _| this.wiki_search = on),
                             )),
                     )
                     .child(div().flex().child(button(
@@ -524,7 +541,7 @@ impl Render for SettingsPage {
                 "rescan",
                 "Re-scan on start up",
                 self.rescan_on_startup,
-                cx.listener_toggle(|this, on| this.rescan_on_startup = on),
+                cx.listener_toggle(|this, on, _| this.rescan_on_startup = on),
             ));
 
         let header = div()
@@ -615,19 +632,19 @@ impl Render for SettingsPage {
 trait ListenerToggle {
     fn listener_toggle(
         &self,
-        f: impl Fn(&mut SettingsPage, bool) + 'static,
+        f: impl Fn(&mut SettingsPage, bool, &mut Context<SettingsPage>) + 'static,
     ) -> impl Fn(bool, &mut Window, &mut gpui::App) + 'static;
 }
 
 impl ListenerToggle for Context<'_, SettingsPage> {
     fn listener_toggle(
         &self,
-        f: impl Fn(&mut SettingsPage, bool) + 'static,
+        f: impl Fn(&mut SettingsPage, bool, &mut Context<SettingsPage>) + 'static,
     ) -> impl Fn(bool, &mut Window, &mut gpui::App) + 'static {
         let this = self.entity();
         move |on, _, cx| {
             this.update(cx, |page, cx| {
-                f(page, on);
+                f(page, on, cx);
                 cx.notify();
             })
         }

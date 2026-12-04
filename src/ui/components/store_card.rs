@@ -9,7 +9,9 @@ use crate::state::Stores;
 use crate::state::pull_list::keyword_from_title;
 use crate::state::store::{CardState, display_date, post_key};
 use crate::state::thumbnails::Thumb;
-use crate::ui::components::comic_card::{CardEnv, action_button, comic_card};
+use crate::ui::components::comic_card::{
+    COVER_MAX_CARD_W, CardEnv, PAD_COVER, action_button, comic_card,
+};
 use crate::ui::icons::{Icon, icon};
 use crate::ui::{theme, toast};
 
@@ -47,14 +49,33 @@ fn downloaded_comic<V: gpui::EventEmitter<Navigate> + 'static>(
         kind: ComicsType::Cover,
     };
     let card = comic_card(&item, &info, thumb, cache, &env, col_w, fresh, cx);
+    let cover_left = (col_w - col_w.min(COVER_MAX_CARD_W)) / 2.0 + PAD_COVER;
     Some(
         div()
+            .relative()
             .flex_none()
             .w(px(col_w))
             .h(px(card_height(col_w)))
             .child(card)
+            .child(
+                div()
+                    .absolute()
+                    .top(px(PAD_COVER + 6.0))
+                    .left(px(cover_left + 6.0))
+                    .child(pull_button(post, stores, cx)),
+            )
             .into_any_element(),
     )
+}
+
+fn pull_button(post: &StorePost, stores: &Stores, cx: &gpui::App) -> impl IntoElement {
+    let followed = stores.pull_list.read(cx).follows(&post.title);
+    let id = format!("store-pull-{}", post_key(post)).into();
+    let title = post.title.clone();
+    let stores = stores.clone();
+    action_button(id, Icon::Pin, followed, move |cx| {
+        follow_series(&stores, &title, cx)
+    })
 }
 
 pub fn store_card<V: gpui::EventEmitter<Navigate> + 'static>(
@@ -166,12 +187,7 @@ fn plain_store_card<V: 'static>(
             move |cx| toggle_bookmark(&stores, &post, cx)
         },
     );
-    let followed = stores.pull_list.read(cx).follows(&post.title);
-    let pull = action_button(format!("store-pull-{key}").into(), Icon::Pin, followed, {
-        let title = post.title.clone();
-        let stores = stores.clone();
-        move |cx| follow_series(&stores, &title, cx)
-    });
+    let pull = pull_button(post, stores, cx);
     let overlay = div()
         .absolute()
         .left_0()

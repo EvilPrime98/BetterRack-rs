@@ -300,8 +300,21 @@
     height: auto;
 }
 
+.page[data-mode='horizontal'] .pageWrapper[data-stretch] img {
+    width: calc(100% * var(--reader-zoom, 1));
+    object-fit: fill;
+}
+
 .page[data-mode='horizontal'] .pageWrapper::-webkit-scrollbar {
     display: none;
+}
+
+.page[data-rtl] {
+    direction: rtl;
+}
+
+.page[data-rtl] > :not(.viewer) {
+    direction: ltr;
 }
 
 @media (max-width: 480px) {
@@ -319,6 +332,16 @@
 }
 
 @media (pointer: coarse) {
+    .page[data-mode='vertical'],
+    .page[data-mode='vertical'] .pageWrapper {
+        touch-action: pan-x pan-y;
+    }
+
+    .page[data-mode='vertical'] .viewer {
+        width: calc(min(100%, 900px) * var(--reader-zoom, 1));
+        max-width: none;
+    }
+
     .toolButton {
         justify-content: center;
         min-width: var(--touch-target);

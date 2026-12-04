@@ -1,4 +1,4 @@
-import { memo, useState } from 'react';
+import { memo, useState, type ReactNode } from 'react';
 import { useNavigate } from 'react-router-dom';
 import styles from './comic-card.module.css';
 import { ReadBar } from '@/components/read-bar/read-bar';
@@ -23,10 +23,12 @@ export const ComicCard = memo(function ComicCard({
     item,
     filters,
     forceCover = false,
+    coverOverlay,
 }: {
     filters?: IComicFilters;
     item: ILibraryResponseItem;
     forceCover?: boolean;
+    coverOverlay?: ReactNode;
 }) {
     const navigate = useNavigate();
     const { comic, metaSource, isLoadingInfo, articleRef } = useComicIdentification(item, filters);
@@ -76,6 +78,8 @@ export const ComicCard = memo(function ComicCard({
                 <div className={styles.bagOverlay} />
 
                 <ReadBar readPercentage={readPer} />
+
+                {coverOverlay}
             </div>
 
             <div className={styles.details}>
@@ -102,7 +106,6 @@ export const ComicCard = memo(function ComicCard({
                     <ComicCardActions
                         uid={item.uid}
                         name={item.name}
-                        path={item.path}
                         onComicRefreshed={() => setCoverVersion(Date.now())}
                     />
                 </div>

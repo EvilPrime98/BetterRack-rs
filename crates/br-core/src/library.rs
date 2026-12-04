@@ -862,8 +862,10 @@ impl Library {
                 }
             },
         };
-        reject_device_folder(&base)?;
-        std::fs::create_dir_all(resolve_in(name, &base))?;
+        self.writable(&base)?;
+        self.archives
+            .fs()
+            .create_dir_all(&resolve_in(name, &base))?;
         self.rescan()
     }
 
@@ -885,8 +887,8 @@ impl Library {
             }
             target.path
         };
-        reject_device_folder(&file.path)?;
-        reject_device_folder(&target_path)?;
+        self.writable(&file.path)?;
+        self.writable(&target_path)?;
         let name = basename(&file.path);
         let new_path = resolve_in(&name, &target_path);
 
@@ -907,18 +909,19 @@ impl Library {
                     "The folder is already in that location.".into(),
                 ));
             }
-            if target.starts_with(&format!("{source}\\")) {
+            if Path::new(&target).starts_with(&source) {
                 return Err(CoreError::Move(
                     "A folder cannot be moved into one of its own subfolders.".into(),
                 ));
             }
         }
-        if Path::new(&new_path).exists() {
+        let fs = self.archives.fs();
+        if fs.exists(&new_path) {
             return Err(CoreError::Move(format!(
                 "An entry named \"{name}\" already exists in the target location."
             )));
         }
-        std::fs::rename(&file.path, &new_path)?;
+        fs.rename(&file.path, &new_path)?;
         self.rescan()
     }
 
@@ -939,15 +942,12 @@ impl Library {
                 folder.path
             }
         };
-        reject_device_folder(&base)?;
+        self.writable(&base)?;
         let base = std::path::PathBuf::from(resolve_in(&base, &self.cwd));
 
+        let fs = self.archives.fs();
         let mut found = Vec::new();
-        walk(
-            self.archives.fs().as_ref(),
-            &base.to_string_lossy(),
-            &mut found,
-        );
+        walk(fs.as_ref(), &base.to_string_lossy(), &mut found);
         found
             .sort_by_key(|w| std::cmp::Reverse(std::path::Path::new(&w.path).components().count()));
 
@@ -955,11 +955,12 @@ impl Library {
             if w.is_dir || std::path::Path::new(&w.path).parent() == Some(base.as_path()) {
                 continue;
             }
-            let dest = crate::pack::dedupe(&base.join(&w.name));
-            std::fs::rename(&w.path, dest)?;
+            let dest =
+                crate::pack::dedupe_where(&base.join(&w.name), |p| fs.exists(&p.to_string_lossy()));
+            fs.rename(&w.path, &dest.to_string_lossy())?;
         }
         for w in found.iter().filter(|w| w.is_dir) {
-            let _ = std::fs::remove_dir(&w.path);
+            let _ = fs.remove_empty_dir(&w.path);
         }
         self.rescan()
     }
@@ -971,24 +972,24 @@ impl Library {
         if !folder.did {
             return Err(CoreError::Invalid("Target is not a folder.".into()));
         }
-        reject_device_folder(&folder.path)?;
-        ignore_not_found(std::fs::remove_dir_all(&folder.path))?;
+        self.writable(&folder.path)?;
+        ignore_not_found(self.archives.fs().remove_dir_all(&folder.path))?;
         self.rescan()
     }
 
     pub fn delete_file(&self, uid: &str) -> Result<()> {
         let file = self.file_entry(uid, "File not found.")?;
-        reject_device_folder(&file.path)?;
-        ignore_not_found(std::fs::remove_file(&file.path))?;
+        self.writable(&file.path)?;
+        ignore_not_found(self.archives.fs().remove_file(&file.path))?;
         self.rescan()
     }
-}
 
-fn reject_device_folder(path: &str) -> Result<()> {
-    if Path::new(path).starts_with(crate::tree_fs::PREFIX) {
-        return Err(CoreError::DeviceFolder);
+    fn writable(&self, path: &str) -> Result<()> {
+        self.archives
+            .fs()
+            .check_writable(path)
+            .map_err(|e| CoreError::DeviceFolder(e.to_string()))
     }
-    Ok(())
 }
 
 fn ignore_not_found(r: std::io::Result<()>) -> Result<()> {

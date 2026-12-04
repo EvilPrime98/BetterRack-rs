@@ -1,5 +1,5 @@
 [workspace]
-members = [".", "crates/br-core", "crates/br-server", "crates/br-wiki"]
+members = [".", "crates/br-core", "crates/br-metron", "crates/br-server", "crates/br-wiki"]
 exclude = ["android/src-tauri"]
 
 [workspace.package]

@@ -7,6 +7,7 @@ import {
     setRemoteServer,
     setStoredApiKey,
     isAndroidPlatform,
+    verifyServer,
 } from '../services/server-config.service';
 
 export { getStoredServerUrl };
@@ -17,17 +18,19 @@ interface IServerModalStore {
     isVisible: boolean;
     isMandatory: boolean;
     error: string;
+    isChecking: boolean;
     /** Resolves immediately if no server setup is needed, otherwise opens the modal and waits for submit. */
     ensureServerConfigured: () => Promise<void>;
     openServerModal: () => void;
     closeServerModal: () => void;
-    submitServer: (url: string, remote?: { enabled: boolean; apiKey: string }) => void;
+    submitServer: (url: string, remote?: { enabled: boolean; apiKey: string }) => Promise<void>;
 }
 
 export const useServerModalStore = create<IServerModalStore>((set, get) => ({
     isVisible: false,
     isMandatory: false,
     error: '',
+    isChecking: false,
 
     ensureServerConfigured: (): Promise<void> => {
         if (!needsServerSetup()) return Promise.resolve();
@@ -46,7 +49,8 @@ export const useServerModalStore = create<IServerModalStore>((set, get) => ({
         set({ isVisible: false });
     },
 
-    submitServer: (url, remote) => {
+    submitServer: async (url, remote) => {
+        if (get().isChecking) return;
         const trimmed = url.trim();
         if (!trimmed) {
             set({ error: 'Enter a server address.' });
@@ -54,10 +58,26 @@ export const useServerModalStore = create<IServerModalStore>((set, get) => ({
         }
         const urlBefore = getStoredServerUrl();
         const remoteBefore = isRemoteModeEnabled();
-        if (remote?.enabled) setRemoteServer(trimmed, remote.apiKey.trim());
-        else {
-            setServerUrl(trimmed);
-            if (isAndroidPlatform()) setStoredApiKey(remote?.apiKey.trim() ?? '');
+        const apiKey = remote?.apiKey.trim() ?? '';
+        set({ isChecking: true, error: '' });
+        try {
+            if (remote?.enabled || isAndroidPlatform()) {
+                const problem = await verifyServer(trimmed, apiKey);
+                if (problem) {
+                    set({ error: problem });
+                    return;
+                }
+            }
+            if (remote?.enabled) await setRemoteServer(trimmed, apiKey);
+            else {
+                if (isAndroidPlatform()) await setStoredApiKey(apiKey);
+                setServerUrl(trimmed);
+            }
+        } catch (e) {
+            set({ error: String(e) });
+            return;
+        } finally {
+            set({ isChecking: false });
         }
         set({ isVisible: false, isMandatory: false });
         resolver?.();

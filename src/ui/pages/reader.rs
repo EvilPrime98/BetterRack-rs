@@ -44,10 +44,10 @@ const TOOLBAR_HEIGHT: f32 = 56.0;
 const WHEEL_LINE_PX: f32 = 24.0;
 /// Time constant of the scroll easing: ~63 % of the remaining distance is covered per `TAU`.
 const SCROLL_TAU: f32 = 0.08;
-/// Horizontal mode fits a page to the width when fitting its height leaves it between these
-/// fractions of the viewer's width.
-const MIN_SNAP_OVERFLOW: f32 = 0.9;
+/// Horizontal mode fits a page to the width when fitting its height makes it wider than the viewer
+/// by up to this factor.
 const MAX_SNAP_OVERFLOW: f32 = 1.2;
+const MIN_STRETCH_OVERFLOW: f32 = 0.95;
 /// Touchpad scroll events closer together than this are one swipe, which turns at most one page.
 const SWIPE_GAP: std::time::Duration = std::time::Duration::from_millis(200);
 
@@ -64,16 +64,25 @@ pub fn page_width(zoom: f32, viewer_w: f32) -> f32 {
     (BASE_WIDTH * zoom).min(viewer_w.max(1.0))
 }
 
-/// `(width, height)` of a horizontal-mode page: it fills the viewer's height unless that nearly
-/// matches the viewer's width, in which case it fills the width.
-pub fn horizontal_page_size(aspect: f32, zoom: f32, viewer_w: f32, viewer_h: f32) -> (f32, f32) {
+/// `(width, height)` of a horizontal-mode page: it fills the viewer's height unless that makes it
+/// slightly too wide, in which case it fills the width. With `stretch`, a slightly too narrow page
+/// is widened to the viewer.
+pub fn horizontal_page_size(
+    aspect: f32,
+    zoom: f32,
+    viewer_w: f32,
+    viewer_h: f32,
+    stretch: bool,
+) -> (f32, f32) {
     let overflow = viewer_h / aspect / viewer_w.max(1.0);
-    let h = if (MIN_SNAP_OVERFLOW..=MAX_SNAP_OVERFLOW).contains(&overflow) {
-        viewer_w * aspect
+    let (w, h) = if overflow > 1.0 && overflow <= MAX_SNAP_OVERFLOW {
+        (viewer_w, viewer_w * aspect)
+    } else if stretch && (MIN_STRETCH_OVERFLOW..=1.0).contains(&overflow) {
+        (viewer_w, viewer_h)
     } else {
-        viewer_h
+        (viewer_h / aspect, viewer_h)
     };
-    (h / aspect * zoom, h * zoom)
+    (w * zoom, h * zoom)
 }
 
 /// Pages (1-based, inclusive) to warm around `saved`.
@@ -558,7 +567,8 @@ impl ReaderPage {
         let (dx, dy) = (f32::from(delta.x), f32::from(delta.y));
         let offset = self.page_scroll.offset();
         let max = self.page_scroll.max_offset();
-        let (d, offset, max) = if dy.abs() > dx.abs() {
+        let vertical = dy.abs() > dx.abs();
+        let (d, offset, max) = if vertical {
             (dy, f32::from(offset.y), f32::from(max.y))
         } else {
             (dx, f32::from(offset.x), f32::from(max.x))
@@ -581,7 +591,8 @@ impl ReaderPage {
             return false;
         }
         if !same_swipe {
-            self.turn_page(if d < 0.0 { 1 } else { -1 }, cx);
+            let mirrored = !vertical && self.mode == ReadingMode::HorizontalRtl;
+            self.turn_page(if (d < 0.0) != mirrored { 1 } else { -1 }, cx);
         }
         true
     }
@@ -662,7 +673,7 @@ impl ReaderPage {
             return;
         }
         let page_px = self.viewer_h * 0.9;
-        let horizontal = self.mode == ReadingMode::Horizontal;
+        let horizontal = self.mode != ReadingMode::Vertical;
         match key {
             "pagedown" | "down" if horizontal => self.turn_page(1, cx),
             "pageup" | "up" if horizontal => self.turn_page(-1, cx),
@@ -820,13 +831,24 @@ impl ReaderPage {
             )
             .child(prefs_dropdown(
                 "reading-mode",
-                [ReadingMode::Vertical, ReadingMode::Horizontal].map(|v| (v, v.label())),
+                [
+                    ReadingMode::Vertical,
+                    ReadingMode::Horizontal,
+                    ReadingMode::HorizontalRtl,
+                ]
+                .map(|v| (v, v.label())),
                 self.mode,
                 true,
                 &self.stores.prefs,
                 cx,
                 |p, v, cx| p.update(cx, |p| p.reading_mode = v),
             ))
+            .child(
+                tool_button("reader-zoom-reset")
+                    .tooltip(|_, cx| cx.new(|_| HoverTip("Reset zoom (Ctrl+0)".into())).into())
+                    .on_click(cx.listener(|this, _, _, cx| this.zoom_to(1.0, cx)))
+                    .child("100%"),
+            )
             .when(is_library, |s| {
                 s.child(
                     tool_button("reader-refresh")
@@ -1104,7 +1126,7 @@ impl Render for ReaderPage {
                 });
             }
         }
-        let horizontal = mode == ReadingMode::Horizontal;
+        let horizontal = mode != ReadingMode::Vertical;
 
         let mut viewer = None;
         let ready = match &self.load {
@@ -1160,7 +1182,9 @@ impl Render for ReaderPage {
             let me = cx.entity();
             let content = if horizontal {
                 let aspect = images.read(cx).aspect(page).unwrap_or(DEFAULT_ASPECT);
-                let (w, h) = horizontal_page_size(aspect, zoom, self.viewer_w, self.viewer_h);
+                let stretch = self.stores.prefs.read(cx).prefs.stretch_pages;
+                let (w, h) =
+                    horizontal_page_size(aspect, zoom, self.viewer_w, self.viewer_h, stretch);
                 div()
                     .id("reader-page")
                     .track_scroll(&self.page_scroll)
@@ -1290,19 +1314,12 @@ mod tests {
 
     #[test]
     fn horizontal_page_fits_height_unless_it_nearly_matches_the_width() {
-        assert_eq!(
-            horizontal_page_size(1.5, 1.0, 1200.0, 900.0),
-            (600.0, 900.0)
-        );
-        assert_eq!(horizontal_page_size(1.0, 1.0, 800.0, 900.0), (800.0, 800.0));
-        assert_eq!(
-            horizontal_page_size(1.0, 1.0, 1000.0, 900.0),
-            (1000.0, 1000.0)
-        );
-        assert_eq!(
-            horizontal_page_size(0.5, 2.0, 800.0, 900.0),
-            (3600.0, 1800.0)
-        );
+        let size = |aspect, zoom, w, stretch| horizontal_page_size(aspect, zoom, w, 900.0, stretch);
+        assert_eq!(size(1.5, 1.0, 1200.0, true), (600.0, 900.0));
+        assert_eq!(size(1.0, 1.0, 800.0, false), (800.0, 800.0));
+        assert_eq!(size(1.0, 1.0, 940.0, false), (900.0, 900.0));
+        assert_eq!(size(1.0, 1.0, 940.0, true), (940.0, 900.0));
+        assert_eq!(size(0.5, 2.0, 800.0, false), (3600.0, 1800.0));
     }
 
     #[test]

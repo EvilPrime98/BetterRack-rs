@@ -1,5 +1,6 @@
 #![cfg(target_os = "android")]
 
+mod device;
 mod picker;
 mod saf;
 mod server;
@@ -15,12 +16,20 @@ pub fn run() {
         .init();
     tauri::Builder::default()
         .plugin(picker::init())
-        .invoke_handler(tauri::generate_handler![picker::pick_folder])
+        .plugin(device::init())
+        .invoke_handler(tauri::generate_handler![
+            picker::pick_folder,
+            device::open_url,
+            device::save_file,
+            device::load_server_key,
+            device::save_server_key
+        ])
         .setup(|app| {
             let data_dir = app.path().app_data_dir()?;
             let saf = saf::Saf::load(&data_dir);
             let server = server::start(&data_dir, saf.fs())?;
             let script = server.init_script();
+            device::keep_alive(app.handle(), server.downloads());
             app.manage(saf);
             app.manage(server);
 

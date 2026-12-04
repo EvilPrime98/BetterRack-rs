@@ -14,6 +14,17 @@ val tauriProperties = Properties().apply {
     }
 }
 
+val keystoreProperties = Properties().apply {
+    val propFile = rootProject.file("keystore.properties")
+    if (propFile.exists()) {
+        propFile.inputStream().use { load(it) }
+    }
+}
+fun signingValue(property: String, variable: String): String? =
+    keystoreProperties.getProperty(property) ?: System.getenv(variable)?.takeIf { it.isNotEmpty() }
+
+val releaseStore = signingValue("storeFile", "ANDROID_KEYSTORE")
+
 android {
     compileSdk = 37
     namespace = "dev.betterrack.android"
@@ -24,6 +35,16 @@ android {
         targetSdk = 37
         versionCode = tauriProperties.getProperty("tauri.android.versionCode", "1").toInt()
         versionName = tauriProperties.getProperty("tauri.android.versionName", "1.0")
+    }
+    signingConfigs {
+        if (releaseStore != null) {
+            create("release") {
+                storeFile = rootProject.file(releaseStore)
+                storePassword = signingValue("password", "ANDROID_KEYSTORE_PASS")
+                keyAlias = signingValue("keyAlias", "ANDROID_KEY_ALIAS")
+                keyPassword = signingValue("password", "ANDROID_KEYSTORE_PASS")
+            }
+        }
     }
     buildTypes {
         getByName("debug") {
@@ -38,6 +59,7 @@ android {
             }
         }
         getByName("release") {
+            signingConfig = signingConfigs.findByName("release")
             optimization {
                enable = true
             }

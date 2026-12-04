@@ -47,6 +47,15 @@ pub trait DocumentProvider: Send + Sync {
     fn delete(&self, _tree: &str, _doc_id: &str) -> io::Result<()> {
         Err(io::ErrorKind::Unsupported.into())
     }
+    fn move_document(
+        &self,
+        _tree: &str,
+        _doc_id: &str,
+        _from_parent_id: &str,
+        _to_parent_id: &str,
+    ) -> io::Result<()> {
+        Err(io::ErrorKind::Unsupported.into())
+    }
 }
 
 pub struct TreeFs<P> {
@@ -156,6 +165,81 @@ impl<P: DocumentProvider> TreeFs<P> {
         }
     }
 
+    fn forget(&self) {
+        self.seen.lock().unwrap().clear();
+    }
+
+    fn writable_document(&self, path: &str) -> io::Result<(String, Document)> {
+        LibraryFs::check_writable(self, path)?;
+        match self.document(path)? {
+            (key, Some(doc)) => Ok((key, doc)),
+            _ => Err(io::ErrorKind::Unsupported.into()),
+        }
+    }
+
+    fn dir_id(&self, path: &str) -> io::Result<(String, String)> {
+        match self.document(path)? {
+            (key, None) => {
+                let id = self.root_doc(&key)?;
+                Ok((key, id))
+            }
+            (key, Some(d)) if d.is_dir => Ok((key, d.id)),
+            _ => Err(io::Error::other(format!("not a directory: {path}"))),
+        }
+    }
+
+    fn move_in_place(&self, from: &str, to: &str) -> io::Result<bool> {
+        let (Some((from_key, _)), Some((to_key, _))) = (split(from), split(to)) else {
+            return Ok(false);
+        };
+        let (Some((from_dir, from_name)), Some((to_dir, to_name))) =
+            (from.rsplit_once('/'), to.rsplit_once('/'))
+        else {
+            return Ok(false);
+        };
+        if from_key != to_key {
+            return Ok(false);
+        }
+        let (key, doc) = self.writable_document(from)?;
+        if from_dir == to_dir {
+            self.provider.rename(&key, &doc.id, to_name)?;
+        } else if from_name == to_name {
+            let ((_, old), (_, new)) = (self.dir_id(from_dir)?, self.dir_id(to_dir)?);
+            self.provider.move_document(&key, &doc.id, &old, &new)?;
+        } else {
+            return Ok(false);
+        }
+        Ok(true)
+    }
+
+    fn copy_tree(&self, from: &str, to: &str) -> io::Result<()> {
+        if self.stat(from)?.is_dir {
+            self.create_dir_all(to)?;
+            for entry in self.list_dir(from)? {
+                self.copy_tree(&entry.path, &format!("{to}/{}", entry.name))?;
+            }
+            return Ok(());
+        }
+        let mut source = self.open(from)?;
+        if !to.starts_with(PREFIX) {
+            let mut out = std::fs::File::create_new(to)?;
+            io::copy(&mut source, &mut out)?;
+            return Ok(());
+        }
+        let (dir, name) = to.rsplit_once('/').ok_or_else(|| not_found(to))?;
+        let (key, parent) = self.ensure_dir(dir)?;
+        let (id, mut out) = self
+            .provider
+            .create_file(&key, &parent, &format!("{name}.part"))?;
+        let copied = io::copy(&mut source, &mut out).and_then(|_| out.flush());
+        drop(out);
+        if let Err(e) = copied.and_then(|()| self.provider.rename(&key, &id, name)) {
+            let _ = self.provider.delete(&key, &id);
+            return Err(e);
+        }
+        Ok(())
+    }
+
     fn copy_into(&self, key: &str, parent_id: &str, from: &Path) -> io::Result<()> {
         for entry in std::fs::read_dir(from)? {
             let entry = entry?;
@@ -189,14 +273,7 @@ impl<P: DocumentProvider> TreeFs<P> {
 
     fn list(&self, dir: &str) -> io::Result<Vec<DirEntry>> {
         let dir = dir.trim_end_matches('/');
-        let (key, doc) = self.document(dir)?;
-        let doc_id = match doc {
-            Some(d) if !d.is_dir => {
-                return Err(io::Error::other(format!("not a directory: {dir}")));
-            }
-            Some(d) => d.id,
-            None => self.root_doc(&key)?,
-        };
+        let (key, doc_id) = self.dir_id(dir)?;
         let kids = self.provider.children(&key, &doc_id)?;
         let mut seen = self.seen.lock().unwrap();
         let prefix = format!("{dir}/");
@@ -216,6 +293,14 @@ impl<P: DocumentProvider> TreeFs<P> {
             })
             .collect())
     }
+
+    fn remove_dir_or_file(&self, path: &str) -> io::Result<()> {
+        if self.stat(path)?.is_dir {
+            self.remove_dir_all(path)
+        } else {
+            self.remove_file(path)
+        }
+    }
 }
 
 impl<P: DocumentProvider> LibraryFs for TreeFs<P> {
@@ -224,9 +309,82 @@ impl<P: DocumentProvider> LibraryFs for TreeFs<P> {
     }
 
     fn check_writable(&self, dir: &str) -> io::Result<()> {
-        let (key, _) = split(dir).ok_or_else(|| not_found(dir))?;
+        let Some((key, _)) = split(dir) else {
+            return Ok(());
+        };
         self.root_doc(key)?;
         self.provider.check_writable(key)
+    }
+
+    fn create_dir_all(&self, dir: &str) -> io::Result<()> {
+        if !dir.starts_with(PREFIX) {
+            return StdFs.create_dir_all(dir);
+        }
+        LibraryFs::check_writable(self, dir)?;
+        let made = self.ensure_dir(dir);
+        self.forget();
+        made.map(|_| ())
+    }
+
+    fn rename(&self, from: &str, to: &str) -> io::Result<()> {
+        if !from.starts_with(PREFIX) && !to.starts_with(PREFIX) {
+            return StdFs.rename(from, to);
+        }
+        LibraryFs::check_writable(self, from)?;
+        LibraryFs::check_writable(self, to)?;
+        if self.exists(to) {
+            return Err(io::ErrorKind::AlreadyExists.into());
+        }
+        let moved = self.move_in_place(from, to);
+        self.forget();
+        if matches!(moved, Ok(true)) {
+            return Ok(());
+        }
+        if let Err(e) = self.copy_tree(from, to) {
+            self.forget();
+            if self.exists(from) && self.exists(to) {
+                let _ = self.remove_dir_or_file(to);
+            }
+            return Err(e);
+        }
+        self.forget();
+        self.remove_dir_or_file(from)
+    }
+
+    fn remove_file(&self, path: &str) -> io::Result<()> {
+        if !path.starts_with(PREFIX) {
+            return StdFs.remove_file(path);
+        }
+        let (key, doc) = self.writable_document(path)?;
+        if doc.is_dir {
+            return Err(io::ErrorKind::IsADirectory.into());
+        }
+        let result = self.provider.delete(&key, &doc.id);
+        self.forget();
+        result
+    }
+
+    fn remove_dir_all(&self, dir: &str) -> io::Result<()> {
+        if !dir.starts_with(PREFIX) {
+            return StdFs.remove_dir_all(dir);
+        }
+        let (key, doc) = self.writable_document(dir)?;
+        if !doc.is_dir {
+            return Err(io::ErrorKind::NotADirectory.into());
+        }
+        let result = self.provider.delete(&key, &doc.id);
+        self.forget();
+        result
+    }
+
+    fn remove_empty_dir(&self, dir: &str) -> io::Result<()> {
+        if !dir.starts_with(PREFIX) {
+            return StdFs.remove_empty_dir(dir);
+        }
+        if !self.list(dir)?.is_empty() {
+            return Err(io::ErrorKind::DirectoryNotEmpty.into());
+        }
+        self.remove_dir_all(dir)
     }
 
     fn publish(&self, staged: &Path, dir: &str) -> io::Result<()> {
@@ -378,8 +536,55 @@ mod tests {
             std::fs::rename(id, Path::new(id).with_file_name(name))
         }
         fn delete(&self, _: &str, id: &str) -> io::Result<()> {
-            std::fs::remove_file(id)
+            if Path::new(id).is_dir() {
+                std::fs::remove_dir_all(id)
+            } else {
+                std::fs::remove_file(id)
+            }
         }
+        fn check_writable(&self, _: &str) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn device_folders_can_be_changed() {
+        let tree = tempfile::tempdir().unwrap();
+        std::fs::create_dir(tree.path().join("A")).unwrap();
+        std::fs::write(tree.path().join("A/x.cbz"), b"x").unwrap();
+        let private = tempfile::tempdir().unwrap();
+        let outside = private.path().to_string_lossy().into_owned();
+        let fs = TreeFs::new(Disk);
+        let root = fs.register("k1", "Comics", &tree.path().to_string_lossy());
+
+        fs.create_dir_all(&format!("{root}/B")).unwrap();
+        fs.rename(&format!("{root}/A/x.cbz"), &format!("{root}/B/x.cbz"))
+            .unwrap();
+        assert_eq!(fs.read(&format!("{root}/B/x.cbz")).unwrap(), b"x");
+        assert!(!tree.path().join("A/x.cbz").exists());
+
+        fs.rename(&format!("{root}/B"), &format!("{root}/C"))
+            .unwrap();
+        assert!(tree.path().join("C/x.cbz").exists());
+        assert!(fs.remove_empty_dir(&format!("{root}/C")).is_err());
+
+        fs.rename(&format!("{root}/C"), &format!("{outside}/C"))
+            .unwrap();
+        assert!(private.path().join("C/x.cbz").exists());
+        assert!(!tree.path().join("C").exists());
+        fs.rename(&format!("{outside}/C/x.cbz"), &format!("{root}/A/y.cbz"))
+            .unwrap();
+        assert_eq!(std::fs::read(tree.path().join("A/y.cbz")).unwrap(), b"x");
+
+        std::fs::write(tree.path().join("A/z.cbz"), b"z").unwrap();
+        let taken = fs.rename(&format!("{root}/A/z.cbz"), &format!("{root}/A/y.cbz"));
+        assert_eq!(taken.unwrap_err().kind(), io::ErrorKind::AlreadyExists);
+
+        fs.remove_file(&format!("{root}/A/y.cbz")).unwrap();
+        fs.remove_dir_all(&format!("{root}/A")).unwrap();
+        assert!(!tree.path().join("A").exists());
+        assert!(fs.remove_dir_all(&root).is_err());
+        assert!(tree.path().exists());
     }
 
     #[test]

@@ -3,9 +3,10 @@ import styles from '../../pages/reader.page.module.css';
 import { ImageGen } from '../image-generic/image-generic';
 import { API_URL } from '../../services/library.service';
 import { withAuthQuery } from '../../services/server-config.service';
+import { useUserPrefStore } from '../../stores/userPref.store';
 
-const MIN_SNAP_OVERFLOW = 0.9;
 const MAX_SNAP_OVERFLOW = 1.2;
+const MIN_STRETCH_OVERFLOW = 0.95;
 
 export const ImageElement = memo(function ImageElement({
     uid,
@@ -23,6 +24,8 @@ export const ImageElement = memo(function ImageElement({
     const [isLoaded, setIsLoaded] = useState(false);
     const [ratio, setRatio] = useState<number | null>(null);
     const [snap, setSnap] = useState(false);
+    const [stretch, setStretch] = useState(false);
+    const stretchPages = useUserPrefStore((s) => s.pref.stretchPages);
     const figureRef = useRef<HTMLElement>(null);
 
     useLayoutEffect(() => {
@@ -31,7 +34,8 @@ export const ImageElement = memo(function ImageElement({
         const measure = () => {
             const { clientWidth, clientHeight } = $figure;
             const overflow = clientWidth > 0 ? (clientHeight * ratio) / clientWidth : 0;
-            setSnap(overflow >= MIN_SNAP_OVERFLOW && overflow <= MAX_SNAP_OVERFLOW);
+            setSnap(overflow > 1 && overflow <= MAX_SNAP_OVERFLOW);
+            setStretch(overflow >= MIN_STRETCH_OVERFLOW && overflow <= 1);
         };
         measure();
         const observer = new ResizeObserver(measure);
@@ -50,6 +54,7 @@ export const ImageElement = memo(function ImageElement({
             ref={figureRef}
             className={className}
             data-snap={snap ? '' : undefined}
+            data-stretch={stretchPages && stretch ? '' : undefined}
             style={
                 ratio
                     ? ({ aspectRatio: ratio, '--img-ratio': ratio } as React.CSSProperties)

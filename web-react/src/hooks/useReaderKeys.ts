@@ -5,11 +5,7 @@ import { applyMove, readerMoveFor } from '@/lib/reader-keys';
 import type { TReaderMove } from '@/lib/reader-keys';
 import { SHORTCUTS } from '@/services/shortcuts.service';
 
-export function useReaderKeys({
-    pageRef,
-}: {
-    pageRef: RefObject<HTMLElement | null>;
-}) {
+export function useReaderKeys({ pageRef }: { pageRef: RefObject<HTMLElement | null> }) {
     useEffect(() => {
         const moveBy = (e: KeyboardEvent) => {
             const move = readerMoveFor(e.key, e.shiftKey);
@@ -20,11 +16,14 @@ export function useReaderKeys({
                     move.type === 'to'
                         ? move
                         : { type: 'by', unit: 'viewport', amount: Math.sign(move.amount) };
-                $scroller.scrollLeft = applyMove(pageMove, {
-                    offset: $scroller.scrollLeft,
-                    viewport: $scroller.clientWidth,
-                    max: $scroller.scrollWidth - $scroller.clientWidth,
-                });
+                const sign = $scroller.dataset.rtl === undefined ? 1 : -1;
+                $scroller.scrollLeft =
+                    sign *
+                    applyMove(pageMove, {
+                        offset: sign * $scroller.scrollLeft,
+                        viewport: $scroller.clientWidth,
+                        max: $scroller.scrollWidth - $scroller.clientWidth,
+                    });
                 return;
             }
             $scroller.scrollTop = applyMove(move, {

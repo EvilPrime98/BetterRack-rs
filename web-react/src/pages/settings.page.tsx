@@ -19,6 +19,7 @@ import { useLibraryStore } from '@/stores/library.store';
 import { useServerModalStore } from '@/stores/serverModal.store';
 import { useConfirmModalStore } from '@/stores/confirmModal.store';
 import { pickLibraryFolder } from '@/services/folder-picker.service';
+import { useUserPrefStore } from '@/stores/userPref.store';
 
 type SettingsDraft = Pick<
     IAppSettings,
@@ -28,6 +29,12 @@ type SetDraft = React.Dispatch<React.SetStateAction<SettingsDraft>>;
 
 const WIKI_SEARCH_TIP =
     'Comics are always identified from ComicInfo.xml. When enabled, comics without it are looked up on the wiki.';
+
+const STRETCH_PAGES_TIP =
+    'In horizontal reading modes, slightly stretch pages that nearly match the screen, hiding the side strips. Applies immediately.';
+
+const TAP_TO_TURN_TIP =
+    'In horizontal reading modes, a tap on a side third of the screen turns the page. Applies immediately.';
 
 const ROTATING_FETCH_TIP =
     'Send every download through the rotating fetch (changing identity per attempt). When off, only PixelDrain hosts use it.';
@@ -42,7 +49,7 @@ function ServerSection() {
             confirmLabel: 'Unlink',
         });
         if (!confirmed) return;
-        clearRemoteServer();
+        await clearRemoteServer();
         window.location.reload();
     }
 
@@ -271,6 +278,38 @@ function IdentificationSection({ draft, setDraft }: { draft: SettingsDraft; setD
     );
 }
 
+function PrefSection({
+    title,
+    pref,
+    text,
+    tip,
+}: {
+    title: string;
+    pref: 'stretchPages' | 'tapToTurn';
+    text: string;
+    tip: string;
+}) {
+    const checked = useUserPrefStore((s) => s.pref[pref]);
+
+    return (
+        <section className={styles.section}>
+            <div className={styles.fieldGroup}>
+                <h2 className={styles.sectionTitle}>{title}</h2>
+
+                <div className={styles.tipWrap} title={tip}>
+                    <BRCheckbox
+                        text={text}
+                        checked={checked}
+                        onChange={(e) =>
+                            useUserPrefStore.getState().setPref({ [pref]: e.currentTarget.checked })
+                        }
+                    />
+                </div>
+            </div>
+        </section>
+    );
+}
+
 export function SettingsPage() {
     const settings = useSettingsStore((s) => s.settings);
     const setTitle = useDocumentTitleStore((s) => s.setTitle);
@@ -335,6 +374,18 @@ export function SettingsPage() {
                     <div className={styles.column}>
                         <LibraryFoldersSection outputDirs={settings.outputDirs} />
                         <IdentificationSection draft={draft} setDraft={setDraft} />
+                        <PrefSection
+                            title="Reader"
+                            pref="stretchPages"
+                            text="Stretch pages to fill the screen"
+                            tip={STRETCH_PAGES_TIP}
+                        />
+                        <PrefSection
+                            title="Controls"
+                            pref="tapToTurn"
+                            text="Tap left or right side to turn the page"
+                            tip={TAP_TO_TURN_TIP}
+                        />
                     </div>
                 </div>
             </section>

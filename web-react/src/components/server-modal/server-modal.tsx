@@ -16,6 +16,7 @@ export function ServerModal() {
     const isVisible = useServerModalStore((s) => s.isVisible);
     const isMandatory = useServerModalStore((s) => s.isMandatory);
     const error = useServerModalStore((s) => s.error);
+    const isChecking = useServerModalStore((s) => s.isChecking);
 
     const [text, setText] = useState('');
     const [remoteMode, setRemoteMode] = useState(false);
@@ -115,7 +116,11 @@ export function ServerModal() {
                     {!isMandatory && (
                         <BRButton text="Cancel" variant="secondary" onClick={cancel} />
                     )}
-                    <BRButton text="Connect" variant="classic" onClick={submit} />
+                    <BRButton
+                        text={isChecking ? 'Connecting…' : 'Connect'}
+                        variant="classic"
+                        onClick={submit}
+                    />
                 </div>
             </div>
         </dialog>
