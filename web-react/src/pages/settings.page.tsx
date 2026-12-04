@@ -42,7 +42,7 @@ function ServerSection() {
             confirmLabel: 'Unlink',
         });
         if (!confirmed) return;
-        clearRemoteServer();
+        await clearRemoteServer();
         window.location.reload();
     }
 
