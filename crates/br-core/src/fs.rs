@@ -43,6 +43,30 @@ pub trait LibraryFs: Send + Sync {
         Ok(())
     }
 
+    fn exists(&self, path: &str) -> bool {
+        self.stat(path).is_ok()
+    }
+
+    fn create_dir_all(&self, dir: &str) -> std::io::Result<()> {
+        std::fs::create_dir_all(dir)
+    }
+
+    fn rename(&self, from: &str, to: &str) -> std::io::Result<()> {
+        std::fs::rename(from, to)
+    }
+
+    fn remove_file(&self, path: &str) -> std::io::Result<()> {
+        std::fs::remove_file(path)
+    }
+
+    fn remove_dir_all(&self, dir: &str) -> std::io::Result<()> {
+        std::fs::remove_dir_all(dir)
+    }
+
+    fn remove_empty_dir(&self, dir: &str) -> std::io::Result<()> {
+        std::fs::remove_dir(dir)
+    }
+
     fn publish(&self, _staged: &Path, _dir: &str) -> std::io::Result<()> {
         Err(std::io::ErrorKind::Unsupported.into())
     }

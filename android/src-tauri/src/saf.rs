@@ -34,19 +34,32 @@ fn io_err(env: &mut JNIEnv, e: JniError) -> io::Error {
 
 fn with_env<R>(f: impl FnOnce(&mut JNIEnv) -> jni::errors::Result<R>) -> io::Result<R> {
     let vm = vm();
-    let mut env = vm.attach_current_thread().map_err(|e| io::Error::other(e.to_string()))?;
+    let mut env = vm
+        .attach_current_thread()
+        .map_err(|e| io::Error::other(e.to_string()))?;
     let result = env.with_local_frame(32, |env| f(env));
     result.map_err(|e| io_err(&mut env, e))
 }
 
 fn parse_uri<'l>(env: &mut JNIEnv<'l>, s: &str) -> jni::errors::Result<JObject<'l>> {
     let s = env.new_string(s)?;
-    env.call_static_method("android/net/Uri", "parse", "(Ljava/lang/String;)Landroid/net/Uri;", &[(&s).into()])?
-        .l()
+    env.call_static_method(
+        "android/net/Uri",
+        "parse",
+        "(Ljava/lang/String;)Landroid/net/Uri;",
+        &[(&s).into()],
+    )?
+    .l()
 }
 
 fn resolver<'l>(env: &mut JNIEnv<'l>) -> jni::errors::Result<JObject<'l>> {
-    env.call_method(&context(), "getContentResolver", "()Landroid/content/ContentResolver;", &[])?.l()
+    env.call_method(
+        &context(),
+        "getContentResolver",
+        "()Landroid/content/ContentResolver;",
+        &[],
+    )?
+    .l()
 }
 
 fn string_of(env: &mut JNIEnv, obj: JObject) -> jni::errors::Result<Option<String>> {
@@ -86,15 +99,16 @@ fn query<'l>(env: &mut JNIEnv<'l>, uri: &JObject, columns: &[&str]) -> jni::erro
 
 fn document_from_row(env: &mut JNIEnv, cursor: &JObject) -> jni::errors::Result<Document> {
     let text = |env: &mut JNIEnv, col: i32| -> jni::errors::Result<String> {
-        let s = env.call_method(cursor, "getString", "(I)Ljava/lang/String;", &[JValue::Int(col)])?.l()?;
+        let s = env
+            .call_method(cursor, "getString", "(I)Ljava/lang/String;", &[JValue::Int(col)])?
+            .l()?;
         Ok(string_of(env, s)?.unwrap_or_default())
     };
     let id = text(env, 0)?;
     let name = text(env, 1)?;
     let mime = text(env, 2)?;
-    let mut long = |col: i32| -> jni::errors::Result<i64> {
-        env.call_method(cursor, "getLong", "(I)J", &[JValue::Int(col)])?.j()
-    };
+    let mut long =
+        |col: i32| -> jni::errors::Result<i64> { env.call_method(cursor, "getLong", "(I)J", &[JValue::Int(col)])?.j() };
     Ok(Document {
         id,
         name,
@@ -229,10 +243,11 @@ impl DocumentProvider for AndroidDocs {
                 .l()?;
             let cursor = query(env, &children, &COLUMNS)?;
             if cursor.is_null() {
-                return Ok(Vec::new());
+                return Ok(None);
             }
-            read_rows(env, cursor)
-        })
+            read_rows(env, cursor).map(Some)
+        })?
+        .ok_or_else(|| io::Error::other("the provider did not list the folder"))
     }
 
     fn open(&self, tree: &str, doc_id: &str) -> io::Result<Box<dyn ReadSeek>> {
@@ -278,7 +293,7 @@ impl DocumentProvider for AndroidDocs {
 
     fn delete(&self, tree: &str, doc_id: &str) -> io::Result<()> {
         let tree = self.uri(tree)?;
-        with_env(|env| {
+        let deleted = with_env(|env| {
             let uri = document_uri(env, &tree, doc_id)?;
             let resolver = resolver(env)?;
             env.call_static_method(
@@ -286,9 +301,36 @@ impl DocumentProvider for AndroidDocs {
                 "deleteDocument",
                 "(Landroid/content/ContentResolver;Landroid/net/Uri;)Z",
                 &[(&resolver).into(), (&uri).into()],
-            )?;
-            Ok(())
-        })
+            )?
+            .z()
+        })?;
+        if !deleted {
+            return Err(io::Error::other("the provider did not delete the document"));
+        }
+        Ok(())
+    }
+
+    fn move_document(&self, tree: &str, doc_id: &str, from_parent_id: &str, to_parent_id: &str) -> io::Result<()> {
+        let tree = self.uri(tree)?;
+        let moved = with_env(|env| {
+            let uri = document_uri(env, &tree, doc_id)?;
+            let from = document_uri(env, &tree, from_parent_id)?;
+            let to = document_uri(env, &tree, to_parent_id)?;
+            let resolver = resolver(env)?;
+            let moved = env
+                .call_static_method(
+                    "android/provider/DocumentsContract",
+                    "moveDocument",
+                    "(Landroid/content/ContentResolver;Landroid/net/Uri;Landroid/net/Uri;Landroid/net/Uri;)Landroid/net/Uri;",
+                    &[(&resolver).into(), (&uri).into(), (&from).into(), (&to).into()],
+                )?
+                .l()?;
+            Ok(!moved.is_null())
+        })?;
+        if !moved {
+            return Err(io::Error::other("the provider did not move the document"));
+        }
+        Ok(())
     }
 }
 
@@ -308,7 +350,11 @@ fn tree_info(tree: &str) -> io::Result<(String, String)> {
         let cursor = query(env, &doc, &COLUMNS)?;
         let mut label = String::new();
         if !cursor.is_null() {
-            label = read_rows(env, cursor)?.into_iter().next().map(|d| d.name).unwrap_or_default();
+            label = read_rows(env, cursor)?
+                .into_iter()
+                .next()
+                .map(|d| d.name)
+                .unwrap_or_default();
         }
         Ok((label, root_id))
     })
@@ -326,10 +372,17 @@ impl Saf {
             .ok()
             .and_then(|b| serde_json::from_slice(&b).ok())
             .unwrap_or_default();
-        let saf = Arc::new(Self { fs: Arc::new(TreeFs::new(AndroidDocs::default())), store });
+        let saf = Arc::new(Self {
+            fs: Arc::new(TreeFs::new(AndroidDocs::default())),
+            store,
+        });
         for t in saved {
-            let (Some(uri), Some(label)) = (t["uri"].as_str(), t["label"].as_str()) else { continue };
-            let Some(root_id) = t["rootId"].as_str() else { continue };
+            let (Some(uri), Some(label)) = (t["uri"].as_str(), t["label"].as_str()) else {
+                continue;
+            };
+            let Some(root_id) = t["rootId"].as_str() else {
+                continue;
+            };
             saf.register(uri, label, root_id);
         }
         saf
@@ -341,13 +394,22 @@ impl Saf {
 
     fn register(&self, uri: &str, label: &str, root_id: &str) -> String {
         let key = tree_key(uri);
-        self.fs.provider().trees.write().unwrap().insert(key.clone(), uri.to_string());
+        self.fs
+            .provider()
+            .trees
+            .write()
+            .unwrap()
+            .insert(key.clone(), uri.to_string());
         self.fs.register(&key, label, root_id)
     }
 
     pub fn add(&self, uri: &str) -> io::Result<String> {
         let (label, root_id) = tree_info(uri)?;
-        let label = if label.is_empty() { "Library".to_string() } else { label.replace('/', "-") };
+        let label = if label.is_empty() {
+            "Library".to_string()
+        } else {
+            label.replace('/', "-")
+        };
         let path = self.register(uri, &label, &root_id);
         self.save(uri, &label, &root_id);
         Ok(path)
@@ -365,5 +427,9 @@ impl Saf {
 }
 
 fn tree_key(uri: &str) -> String {
-    Sha256::digest(uri.as_bytes()).iter().take(4).map(|b| format!("{b:02x}")).collect()
+    Sha256::digest(uri.as_bytes())
+        .iter()
+        .take(4)
+        .map(|b| format!("{b:02x}"))
+        .collect()
 }

@@ -5,8 +5,8 @@ pub enum CoreError {
     /// A rejected move (`MoveError`): the HTTP layer answers 400 with this message.
     #[error("{0}")]
     Move(String),
-    #[error("Creating, deleting, moving and flattening are not supported on device folders yet.")]
-    DeviceFolder,
+    #[error("{0}")]
+    DeviceFolder(String),
     #[error("database error: {0}")]
     Db(#[from] rusqlite::Error),
     #[error("io error: {0}")]

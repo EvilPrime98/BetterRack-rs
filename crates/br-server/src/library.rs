@@ -1,6 +1,6 @@
 //! `/api/library*`: Every failure is a
 //! 500 `{ error: true, message }` with the controller's own wording (identify and re-identify pass
-//! the model's message through, a rejected move and file management on a device folder are 400s).
+//! the model's message through, a rejected move and a device folder without write access are 400s).
 
 use crate::state::AppState;
 use axum::Json;
@@ -230,7 +230,7 @@ async fn mutate(
     match result {
         Some(Ok(())) => ok(success),
         Some(Err(CoreError::Move(message))) => fail(StatusCode::BAD_REQUEST, &message),
-        Some(Err(e @ CoreError::DeviceFolder)) => fail(StatusCode::BAD_REQUEST, &e.to_string()),
+        Some(Err(e @ CoreError::DeviceFolder(_))) => fail(StatusCode::BAD_REQUEST, &e.to_string()),
         Some(Err(e)) => {
             tracing::error!(err = %e, "failed to {label}");
             server_error(failure)
