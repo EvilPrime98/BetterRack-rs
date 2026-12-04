@@ -6,7 +6,7 @@ use axum::Json;
 use axum::body::Bytes;
 use axum::extract::{Path, State};
 use br_core::directories::directories_under_in;
-use br_core::settings::AppSettings;
+use br_core::settings::{AppSettings, IdentifySource};
 use serde_json::{Map, Value, json};
 
 /// A bad JSON body answers 500.
@@ -29,9 +29,29 @@ pub async fn update_settings(
 ) -> Result<Json<AppSettings>, ApiError> {
     let mut partial = json_object(&body)?;
     partial.shift_remove("outputDirs");
-    Ok(Json(
-        blocking(move || s.prefs.update_app_settings(&partial)).await?,
-    ))
+    let source = partial
+        .get("identifySource")
+        .filter(|v| !v.is_null())
+        .map(|v| {
+            v.as_str()
+                .and_then(IdentifySource::parse)
+                .ok_or_else(|| ApiError::bad_request("Unknown identification source."))
+        })
+        .transpose()?;
+    let settings = blocking(move || {
+        let before = s.prefs.get_app_settings()?.identify_source;
+        let changed = source.is_some_and(|v| v != before);
+        if changed && source == Some(IdentifySource::Metron) && s.prefs.metron_key()?.is_none() {
+            return Ok(Err("Add a Metron API key before choosing Metron."));
+        }
+        let settings = s.prefs.update_app_settings(&partial)?;
+        if changed {
+            s.library.source_changed()?;
+        }
+        Ok(Ok(settings))
+    })
+    .await?;
+    settings.map(Json).map_err(ApiError::bad_request)
 }
 
 fn folder_path(body: &Bytes) -> Result<String, ApiError> {

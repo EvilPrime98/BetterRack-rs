@@ -1,5 +1,6 @@
 use crate::bookmarks::Bookmarks;
 use crate::downloaded::Downloaded;
+use crate::metron::Metron;
 use crate::pull_list::PullList;
 use br_core::archive::Archives;
 use br_core::comic_data::ComicDataStore;
@@ -29,6 +30,7 @@ pub struct AppState {
     pub store: Arc<StoreApi>,
     pub downloads: Arc<DownloadService>,
     pub wiki: Arc<dyn WikiLookup>,
+    pub metron: Arc<Metron>,
     pub bookmarks: Arc<Bookmarks>,
     pub pull_list: Arc<PullList>,
     pub downloaded: Arc<Downloaded>,
@@ -46,6 +48,7 @@ pub struct NetOptions {
     pub pixeldrain: Option<(String, String)>,
     /// Archive reader with a platform `LibraryFs` (Android SAF). `None` reads real paths.
     pub archives: Option<Arc<Archives>>,
+    pub metron_base_url: Option<String>,
 }
 
 impl Default for NetOptions {
@@ -56,6 +59,7 @@ impl Default for NetOptions {
             rotating: None,
             pixeldrain: None,
             archives: None,
+            metron_base_url: None,
         }
     }
 }
@@ -84,13 +88,15 @@ impl AppState {
             .clone()
             .unwrap_or_else(|| Arc::new(Archives::new(config.seven_zip_path.clone())));
         let cwd = config.data_dir.to_string_lossy().into_owned();
+        let metron = Arc::new(Metron::new(prefs.clone(), net.metron_base_url.clone()));
         let library = Library::new(
             prefs.clone(),
             comic_data.clone(),
             archives.clone(),
             wiki.clone(),
             cwd.clone(),
-        );
+        )
+        .with_metron(metron.clone());
         let thumbnails = Thumbnails::new(config.data_dir.join(CACHE_DIR_NAME), archives.clone());
 
         let client = reqwest::Client::new();
@@ -124,6 +130,7 @@ impl AppState {
         );
         let jobs = Arc::new(jobs);
         let library = Arc::new(library);
+        br_core::metron::spawn_worker(&library);
         let downloaded = Arc::new(Downloaded::open(&config.data_dir));
         let downloads = Arc::new(
             DownloadService::new(
@@ -151,6 +158,7 @@ impl AppState {
             store,
             downloads,
             wiki,
+            metron,
             bookmarks,
             pull_list,
             downloaded,

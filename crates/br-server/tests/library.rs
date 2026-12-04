@@ -285,6 +285,12 @@ async fn preferences_round_trip_and_inheritance() {
 #[tokio::test]
 async fn identify_endpoints() {
     let h = harness();
+    h.call(
+        "PUT",
+        "/api/settings",
+        Some(json!({ "identifySource": "comicinfo" })),
+    )
+    .await;
     let uid = h.uid("Saga/Saga 1.cbz");
 
     let (s, v) = h
@@ -312,7 +318,7 @@ async fn identify_endpoints() {
         .unwrap();
     assert_eq!(e["identified"], true);
 
-    // No ComicInfo and wikiSearch off: looked up, no match -> `identified: false`, no comic.
+    // No ComicInfo with ComicInfo.xml chosen: looked up, no match -> `identified: false`, no comic.
     let plain = h.uid("Saga/Saga 2.cbz");
     let (_, v) = h
         .call("GET", &format!("/api/library/{plain}/identify"), None)

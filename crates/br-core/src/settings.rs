@@ -7,13 +7,40 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::path::Path;
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum IdentifySource {
+    #[default]
+    Wiki,
+    Metron,
+    Comicinfo,
+}
+
+impl IdentifySource {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Wiki => "wiki",
+            Self::Metron => "metron",
+            Self::Comicinfo => "comicinfo",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        [Self::Wiki, Self::Metron, Self::Comicinfo]
+            .into_iter()
+            .find(|v| v.as_str() == s)
+    }
+}
+
+const METRON_KEY: &str = "metronApiKey";
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AppSettings {
     pub output_dirs: Vec<String>,
     pub api_url: String,
     pub download_dir: String,
-    pub wiki_search: bool,
+    pub identify_source: IdentifySource,
     pub rescan_on_startup: bool,
     pub rotating_fetch: bool,
 }
@@ -24,7 +51,7 @@ impl Default for AppSettings {
             output_dirs: vec![],
             api_url: String::new(),
             download_dir: String::new(),
-            wiki_search: false,
+            identify_source: IdentifySource::Wiki,
             rescan_on_startup: false,
             rotating_fetch: false,
         }
@@ -59,7 +86,38 @@ impl Preferences {
              CREATE TABLE IF NOT EXISTS library_item_prefs (
                 uid TEXT PRIMARY KEY, pref_publisher TEXT, recursive INTEGER, pref_cover TEXT);",
         )?;
+        migrate_wiki_search(&db)?;
         Ok(Self { db })
+    }
+
+    fn value(&self, key: &str) -> Result<Option<String>> {
+        Ok(self
+            .db
+            .conn()
+            .query_row(
+                "SELECT value FROM app_settings WHERE key = ?1",
+                [key],
+                |r| r.get::<_, Option<String>>(0),
+            )
+            .optional()?
+            .flatten())
+    }
+
+    pub fn metron_key(&self) -> Result<Option<String>> {
+        Ok(self.value(METRON_KEY)?.filter(|k| !k.is_empty()))
+    }
+
+    pub fn set_metron_key(&self, key: Option<&str>) -> Result<()> {
+        let c = self.db.conn();
+        match key {
+            Some(key) => c.execute(
+                "INSERT INTO app_settings (key, value) VALUES (?1, ?2)
+                 ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                params![METRON_KEY, key],
+            )?,
+            None => c.execute("DELETE FROM app_settings WHERE key = ?1", [METRON_KEY])?,
+        };
+        Ok(())
     }
 
     pub fn get_app_settings(&self) -> Result<AppSettings> {
@@ -81,9 +139,10 @@ impl Preferences {
             },
             api_url: values.get("apiUrl").cloned().unwrap_or(d.api_url),
             download_dir: values.get("downloadDir").cloned().unwrap_or(d.download_dir),
-            wiki_search: values
-                .get("wikiSearch")
-                .map_or(d.wiki_search, |v| v == "true"),
+            identify_source: values
+                .get("identifySource")
+                .and_then(|v| IdentifySource::parse(v))
+                .unwrap_or(d.identify_source),
             rescan_on_startup: values
                 .get("rescanOnStartup")
                 .map_or(d.rescan_on_startup, |v| v == "true"),
@@ -103,10 +162,15 @@ impl Preferences {
                     "outputDirs"
                         | "apiUrl"
                         | "downloadDir"
-                        | "wikiSearch"
+                        | "identifySource"
                         | "rescanOnStartup"
                         | "rotatingFetch"
                 ) {
+                    continue;
+                }
+                if key == "identifySource"
+                    && value.as_str().and_then(IdentifySource::parse).is_none()
+                {
                     continue;
                 }
                 let stored = match value {
@@ -174,6 +238,19 @@ impl Preferences {
     }
 }
 
+fn migrate_wiki_search(db: &Db) -> Result<()> {
+    db.conn().execute(
+        "INSERT OR IGNORE INTO app_settings (key, value)
+         SELECT 'identifySource', CASE
+             WHEN EXISTS (SELECT 1 FROM app_settings WHERE key = 'wikiSearch' AND value = 'true') THEN 'wiki'
+             WHEN EXISTS (SELECT 1 FROM app_settings) THEN 'comicinfo'
+             ELSE 'wiki'
+         END",
+        [],
+    )?;
+    Ok(())
+}
+
 fn row_to_pref(r: &rusqlite::Row<'_>) -> rusqlite::Result<LibraryPref> {
     Ok(LibraryPref {
         uid: r.get(0)?,
@@ -197,10 +274,11 @@ mod tests {
         let p = Preferences::open_in_memory().unwrap();
         assert_eq!(p.get_app_settings().unwrap(), AppSettings::default());
         let s = p
-            .update_app_settings(&obj(json!({"apiUrl": "https://x.test/", "wikiSearch": true, "bogus": 1, "downloadDir": null})))
+            .update_app_settings(&obj(json!({"apiUrl": "https://x.test/", "identifySource": "comicinfo", "bogus": 1, "downloadDir": null})))
             .unwrap();
         assert_eq!(s.api_url, "https://x.test/");
-        assert!(s.wiki_search && !s.rescan_on_startup);
+        assert_eq!(s.identify_source, IdentifySource::Comicinfo);
+        assert!(!s.rescan_on_startup);
         assert_eq!(s.download_dir, "");
         let s = p
             .update_app_settings(&obj(json!({"outputDirs": ["C:\\a", "C:\\b"]})))
@@ -213,8 +291,38 @@ mod tests {
         let v = serde_json::to_value(AppSettings::default()).unwrap();
         assert_eq!(
             v,
-            json!({"outputDirs": [], "apiUrl": "", "downloadDir": "", "wikiSearch": false, "rescanOnStartup": false, "rotatingFetch": false})
+            json!({"outputDirs": [], "apiUrl": "", "downloadDir": "", "identifySource": "wiki", "rescanOnStartup": false, "rotatingFetch": false})
         );
+    }
+
+    #[test]
+    fn wiki_search_toggle_migrates_to_a_source() {
+        let source_after = |rows: &str| {
+            let db = Db::open_in_memory().unwrap();
+            db.conn()
+                .execute_batch(&format!(
+                    "CREATE TABLE app_settings (key TEXT PRIMARY KEY, value TEXT); {rows}"
+                ))
+                .unwrap();
+            Preferences::init(db)
+                .unwrap()
+                .get_app_settings()
+                .unwrap()
+                .identify_source
+        };
+        let row = |k: &str, v: &str| format!("INSERT INTO app_settings VALUES ('{k}', '{v}');");
+        assert_eq!(source_after(""), IdentifySource::Wiki);
+        assert_eq!(
+            source_after(&row("wikiSearch", "true")),
+            IdentifySource::Wiki
+        );
+        assert_eq!(
+            source_after(&row("wikiSearch", "false")),
+            IdentifySource::Comicinfo
+        );
+        assert_eq!(source_after(&row("apiUrl", "x")), IdentifySource::Comicinfo);
+        let chosen = row("wikiSearch", "false") + &row("identifySource", "metron");
+        assert_eq!(source_after(&chosen), IdentifySource::Metron);
     }
 
     #[test]

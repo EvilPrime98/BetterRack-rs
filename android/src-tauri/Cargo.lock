@@ -300,11 +300,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "br-metron"
+version = "0.1.0"
+dependencies = [
+ "reqwest 0.12.28",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+]
+
+[[package]]
 name = "br-server"
 version = "0.1.0"
 dependencies = [
  "axum",
  "br-core",
+ "br-metron",
  "br-wiki",
  "futures-util",
  "reqwest 0.12.28",

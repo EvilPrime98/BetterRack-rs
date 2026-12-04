@@ -1,6 +1,5 @@
-//! Wiki lookup seam. `Library::identify` falls back to the wiki when a file has no usable
-//! `ComicInfo.xml` and the `wikiSearch` setting is on, and `/api/wiki/*` serves the same
-//! lookups. The methods are blocking (call them from `spawn_blocking` or a plain thread);
+//! Wiki lookup seam. `Library::identify` uses the wiki when it is the chosen identification
+//! source, and `/api/wiki/*` serves the same lookups. The methods are blocking (call them from `spawn_blocking` or a plain thread);
 //! the real implementation, `br-wiki`, is async and is bridged by `br-server`.
 //!
 //! `thumbnail_size` is the JS-formatted width (`"120"`) or `None` for the default of 120.
