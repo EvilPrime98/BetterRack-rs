@@ -15,7 +15,9 @@ use gpui::{
     Window, actions, div, img, prelude::*, px, rgb, uniform_list,
 };
 
-use crate::model::{DEFAULT_IMAGE_SIZE, LibraryGroup, MetaSource, StoreLink, WikiComic, json_text};
+use crate::model::{
+    DEFAULT_IMAGE_SIZE, IdentifySource, LibraryGroup, MetaSource, StoreLink, WikiComic, json_text,
+};
 use crate::platform::server_config;
 use crate::runtime;
 use crate::state::Stores;
@@ -134,6 +136,18 @@ enum Suggestions {
     Failed(String),
 }
 
+enum Preview {
+    Loading,
+    Ready(Box<Option<WikiComic>>),
+    Failed(String),
+}
+
+const SOURCE_TABS: [(IdentifySource, &str); 3] = [
+    (IdentifySource::Wiki, "Wiki"),
+    (IdentifySource::Metron, "Metron"),
+    (IdentifySource::Comicinfo, "ComicInfo"),
+];
+
 enum Modal {
     NewFolder {
         parent: Option<String>,
@@ -160,7 +174,9 @@ enum Modal {
     Identify {
         uid: String,
         input: Entity<TextInput>,
+        tab: IdentifySource,
         results: Suggestions,
+        preview: Preview,
     },
     /// `ServerModal`: connect to a remote server, or go back to the local one.
     Server {
@@ -424,10 +440,14 @@ pub fn open_download_dir(cx: &mut App, on_done: impl FnOnce(Option<String>, &mut
     });
 }
 
-/// `ComicIdentifier`: search the wiki for the file `uid` and commit the picked comic.
+/// `ComicIdentifier`: find the file `uid` in one of the sources and commit the picked comic.
 pub fn open_identify(cx: &mut App, uid: String) {
     let Some(host) = host(cx) else { return };
     let thumbs = cx.try_global::<Stores>().map(|s| s.thumbs.clone());
+    let source = cx
+        .try_global::<Stores>()
+        .map(|s| s.settings.read(cx).settings.identify_source)
+        .unwrap_or_default();
     host.update(cx, |h, cx| {
         h.close(cx);
         let input = cx.new(|cx| TextInput::new("Search a comic..", cx));
@@ -446,9 +466,14 @@ pub fn open_identify(cx: &mut App, uid: String) {
         h.modal = Some(Modal::Identify {
             uid,
             input,
+            tab: source,
             results: Suggestions::Idle,
+            preview: Preview::Loading,
         });
         h.needs_focus = true;
+        if source == IdentifySource::Comicinfo {
+            h.load_preview(cx);
+        }
         cx.notify();
     });
 }
@@ -469,11 +494,71 @@ impl ModalHost {
         self.modal.is_some() || self.leaving.is_some()
     }
 
-    /// Debounced (500 ms) wiki search; a newer keystroke, or closing, drops the older answer.
-    fn identify_query_changed(&mut self, cx: &mut Context<Self>) {
-        let Some(Modal::Identify { input, results, .. }) = &mut self.modal else {
+    fn set_identify_tab(&mut self, to: IdentifySource, cx: &mut Context<Self>) {
+        let Some(Modal::Identify { tab, results, .. }) = &mut self.modal else {
             return;
         };
+        if *tab == to {
+            return;
+        }
+        *tab = to;
+        *results = Suggestions::Idle;
+        self.needs_focus = true;
+        if to == IdentifySource::Comicinfo {
+            self.load_preview(cx);
+        } else {
+            self.identify_query_changed(cx);
+        }
+        cx.notify();
+    }
+
+    fn load_preview(&mut self, cx: &mut Context<Self>) {
+        let request = self.ident_request.next();
+        let Some(Modal::Identify { uid, preview, .. }) = &mut self.modal else {
+            return;
+        };
+        *preview = Preview::Loading;
+        let uid = uid.clone();
+        let Some(client) = cx
+            .try_global::<Stores>()
+            .and_then(|s| s.library.read(cx).client.clone())
+        else {
+            return;
+        };
+        cx.spawn(async move |this, cx| {
+            let found = runtime::run(async move { client.comic_info(&uid).await }).await;
+            this.update(cx, |h, cx| {
+                if !h.ident_request.is_current(request) {
+                    return;
+                }
+                if let Some(Modal::Identify { preview, .. }) = &mut h.modal {
+                    *preview = match found {
+                        Ok(comic) => Preview::Ready(Box::new(comic)),
+                        Err(e) => Preview::Failed(e.to_string()),
+                    };
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Debounced search of the open tab; a newer keystroke, or closing, drops the older answer.
+    fn identify_query_changed(&mut self, cx: &mut Context<Self>) {
+        let Some(Modal::Identify {
+            input,
+            tab,
+            results,
+            ..
+        }) = &mut self.modal
+        else {
+            return;
+        };
+        let source = *tab;
+        if source == IdentifySource::Comicinfo {
+            return;
+        }
         let query = input.read(cx).value().trim().to_string();
         let request = self.ident_request.next();
         if query.is_empty() {
@@ -487,9 +572,14 @@ impl ModalHost {
         else {
             return;
         };
+        let debounce = if source == IdentifySource::Metron {
+            900
+        } else {
+            500
+        };
         cx.spawn(async move |this, cx| {
             cx.background_executor()
-                .timer(Duration::from_millis(500))
+                .timer(Duration::from_millis(debounce))
                 .await;
             let current = this
                 .update(cx, |h, cx| {
@@ -507,9 +597,14 @@ impl ModalHost {
             if !current {
                 return;
             }
-            let found =
-                runtime::run(async move { client.wiki_search(&query, DEFAULT_IMAGE_SIZE).await })
-                    .await;
+            let found = runtime::run(async move {
+                if source == IdentifySource::Metron {
+                    client.metron_search(&query).await
+                } else {
+                    client.wiki_search(&query, DEFAULT_IMAGE_SIZE).await
+                }
+            })
+            .await;
             this.update(cx, |h, cx| {
                 h.set_suggestions(request, found.map_err(|e| e.to_string()), cx)
             })
@@ -549,11 +644,45 @@ impl ModalHost {
         cx.notify();
     }
 
-    /// Commit a pick: the card updates at once; a failed commit rolls back with an error toast.
-    fn pick_comic(&mut self, comic: WikiComic, cx: &mut Context<Self>) {
+    fn pick_from(&mut self, source: IdentifySource, id: Option<u64>, cx: &mut Context<Self>) {
         let Some(Modal::Identify { uid, .. }) = &self.modal else {
             return;
         };
+        let uid = uid.clone();
+        self.close(cx);
+        let Some(stores) = cx.try_global::<Stores>().cloned() else {
+            return;
+        };
+        let Some(client) = stores.library.read(cx).client.clone() else {
+            return;
+        };
+        cx.spawn(async move |_, cx| {
+            let file = uid.clone();
+            let result =
+                runtime::run(async move { client.identify_from(&file, source, id).await }).await;
+            cx.update(|cx| match result {
+                Ok(comic) => {
+                    stores.identify.update(cx, |s, cx| {
+                        s.set_identified(&uid, Some(comic), Some(source.into()), cx)
+                    });
+                    crate::ui::toast::success(cx, "Comic identified");
+                }
+                Err(e) => crate::ui::toast::error(cx, e.to_string()),
+            });
+        })
+        .detach();
+    }
+
+    /// Commit a pick: the card updates at once; a failed commit rolls back with an error toast.
+    fn pick_comic(&mut self, comic: WikiComic, cx: &mut Context<Self>) {
+        let Some(Modal::Identify { uid, tab, .. }) = &self.modal else {
+            return;
+        };
+        if *tab == IdentifySource::Metron {
+            let id = comic.extra.get("pageId").and_then(|v| v.as_u64());
+            self.pick_from(IdentifySource::Metron, id, cx);
+            return;
+        }
         let uid = uid.clone();
         self.close(cx);
         let Some(stores) = cx.try_global::<Stores>().cloned() else {
@@ -804,6 +933,83 @@ impl ModalHost {
             )
     }
 
+    fn comic_info_preview(preview: &Preview, cx: &mut Context<Self>) -> gpui::AnyElement {
+        let (comic, message) = match preview {
+            Preview::Loading => (None, "Reading the file…".to_string()),
+            Preview::Failed(message) => (None, message.clone()),
+            Preview::Ready(comic) => (
+                comic.as_ref().as_ref(),
+                "This file has no ComicInfo.xml.".to_string(),
+            ),
+        };
+        let apply = match comic {
+            Some(_) => button(
+                "apply-comic-info",
+                "Apply",
+                ButtonVariant::Classic,
+                cx.listener(|this, _, _, cx| this.pick_from(IdentifySource::Comicinfo, None, cx)),
+            )
+            .into_any_element(),
+            None => button(
+                "apply-comic-info",
+                "Apply",
+                ButtonVariant::Secondary,
+                |_, _, _| {},
+            )
+            .opacity(0.4)
+            .cursor_default()
+            .into_any_element(),
+        };
+        let body = match comic {
+            Some(c) => {
+                let rows = [
+                    ("Comic", c.title.clone().unwrap_or_default()),
+                    ("Volume", json_text(&c.volume)),
+                    ("Issue", json_text(&c.issue)),
+                    (
+                        "Year",
+                        c.release_date
+                            .as_ref()
+                            .and_then(|d| d.year())
+                            .map(|y| y.to_string())
+                            .unwrap_or_default(),
+                    ),
+                    ("Writer", c.writers().join(", ")),
+                    ("Artist", c.artists().join(", ")),
+                ];
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(4.0))
+                    .text_size(px(12.0))
+                    .children(rows.into_iter().filter(|(_, v)| !v.is_empty()).map(
+                        |(label, value)| {
+                            div()
+                                .flex()
+                                .gap(px(8.0))
+                                .child(
+                                    div()
+                                        .w(px(60.0))
+                                        .flex_none()
+                                        .text_color(rgb(0x8f8f8f))
+                                        .child(label),
+                                )
+                                .child(div().min_w_0().child(value))
+                        },
+                    ))
+            }
+            None => Self::note(message),
+        };
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(12.0))
+            .p(px(14.0))
+            .child(body)
+            .child(div().flex().justify_end().child(apply))
+            .into_any_element()
+    }
+
     fn note(text: impl Into<SharedString>) -> gpui::Div {
         div()
             .py(px(16.0))
@@ -852,6 +1058,10 @@ impl Render for ModalHost {
                 }
                 // No input: the host itself takes focus so Escape reaches `CloseModal`.
                 Modal::LinkPicker { .. } => window.focus(&self.focus, cx),
+                Modal::Identify {
+                    tab: IdentifySource::Comicinfo,
+                    ..
+                } => window.focus(&self.focus, cx),
                 Modal::Identify { input, .. } => {
                     let handle = input.read(cx).focus_handle(cx);
                     window.focus(&handle, cx)
@@ -1242,8 +1452,16 @@ impl Render for ModalHost {
             Modal::Identify {
                 uid,
                 input,
+                tab,
                 results,
+                preview,
             } => {
+                let tab = *tab;
+                let site = if tab == IdentifySource::Metron {
+                    "Metron"
+                } else {
+                    "the wiki"
+                };
                 let thumbs = cx.try_global::<Stores>().map(|s| s.thumbs.clone());
                 let list: gpui::AnyElement = match results {
                     Suggestions::Found(comics) if !comics.is_empty() => {
@@ -1336,12 +1554,47 @@ impl Render for ModalHost {
                             // Typing but still inside the debounce window: nothing to say yet.
                             Suggestions::Idle if !query.is_empty() => "".into(),
                             Suggestions::Idle => {
-                                format!("Start typing to search the wiki for item: {uid}").into()
+                                format!("Start typing to search {site} for item: {uid}").into()
                             }
                         };
                         Self::note(text).px(px(10.0)).into_any_element()
                     }
                 };
+                let comic_info = tab == IdentifySource::Comicinfo;
+                let list = if comic_info {
+                    Self::comic_info_preview(preview, cx)
+                } else {
+                    list
+                };
+                let tabs =
+                    div()
+                        .flex()
+                        .gap(px(4.0))
+                        .px(px(14.0))
+                        .py(px(8.0))
+                        .border_b_1()
+                        .border_color(theme::border_subtle())
+                        .children(SOURCE_TABS.map(|(source, label)| {
+                            let active = source == tab;
+                            div()
+                                .id(label)
+                                .px(px(10.0))
+                                .py(px(4.0))
+                                .rounded(px(6.0))
+                                .cursor_pointer()
+                                .text_size(px(12.0))
+                                .text_color(if active {
+                                    theme::accent()
+                                } else {
+                                    rgb(0x9a9a9a).into()
+                                })
+                                .when(active, |s| s.bg(gpui::rgba(0xffffff14)))
+                                .hover(|s| s.bg(gpui::rgba(0xffffff0f)))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.set_identify_tab(source, cx)
+                                }))
+                                .child(label)
+                        }));
                 div()
                     .flex()
                     .flex_col()
@@ -1362,7 +1615,13 @@ impl Render for ModalHost {
                             .border_b_1()
                             .border_color(theme::border_subtle())
                             .child(icon(Icon::Search, px(16.0)).text_color(rgb(0x8f8f8f)))
-                            .child(div().flex_1().min_w_0().child(input.clone()))
+                            .child(div().flex_1().min_w_0().map(|s| {
+                                if comic_info {
+                                    s.text_size(px(13.0)).child("ComicInfo.xml")
+                                } else {
+                                    s.child(input.clone())
+                                }
+                            }))
                             .child(
                                 div()
                                     .id("unidentify")
@@ -1395,6 +1654,7 @@ impl Render for ModalHost {
                                     .child(icon(Icon::Close, px(14.0)).text_color(theme::text())),
                             ),
                     )
+                    .child(tabs)
                     .child(list)
                     .into_any_element()
             }

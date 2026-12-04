@@ -341,6 +341,57 @@ impl ApiClient {
             .await
     }
 
+    pub async fn identify_from(
+        &self,
+        file_uid: &str,
+        source: IdentifySource,
+        id: Option<u64>,
+    ) -> ApiResult<WikiComic> {
+        #[derive(serde::Deserialize)]
+        struct R {
+            comic: WikiComic,
+        }
+        let body = json!({ "fileUid": file_uid, "source": source, "id": id });
+        Ok(self
+            .json::<R>(self.post_json(&["api", "library", "file", "identify"], body))
+            .await?
+            .comic)
+    }
+
+    pub async fn comic_info(&self, uid: &str) -> ApiResult<Option<WikiComic>> {
+        #[derive(serde::Deserialize)]
+        struct R {
+            comic: Option<WikiComic>,
+        }
+        Ok(self
+            .json::<R>(self.get(&["api", "library", uid, "comicinfo"]))
+            .await?
+            .comic)
+    }
+
+    pub async fn metron_status(&self) -> ApiResult<MetronStatus> {
+        self.json(self.get(&["api", "metron"])).await
+    }
+
+    pub async fn set_metron_key(&self, key: &str) -> ApiResult<MetronStatus> {
+        let rb = self
+            .request(Method::PUT, &["api", "metron", "key"])
+            .json(&json!({ "key": key }));
+        self.json(rb).await
+    }
+
+    pub async fn remove_metron_key(&self) -> ApiResult<MetronStatus> {
+        self.json(self.request(Method::DELETE, &["api", "metron", "key"]))
+            .await
+    }
+
+    pub async fn metron_search(&self, title: &str) -> ApiResult<Vec<WikiComic>> {
+        let rb = self
+            .get(&["api", "metron", "comics"])
+            .query(&[("title", title)]);
+        self.json(rb).await
+    }
+
     /// Lazy identify (called when a card scrolls into view).
     pub async fn identify_lazy(&self, uid: &str) -> ApiResult<IdentifyResponse> {
         self.json(self.get(&["api", "library", uid, "identify"]))

@@ -9,6 +9,8 @@ pub use view::*;
 
 use std::collections::BTreeMap;
 
+pub use br_core::settings::IdentifySource;
+
 use serde::{Deserialize, Deserializer, Serialize};
 
 fn null_to_default<'de, D, T>(d: D) -> Result<T, D::Error>
@@ -31,6 +33,17 @@ fn ms_to_i64<'de, D: Deserializer<'de>>(d: D) -> Result<i64, D::Error> {
 pub enum MetaSource {
     Wiki,
     Comicinfo,
+    Metron,
+}
+
+impl From<IdentifySource> for MetaSource {
+    fn from(source: IdentifySource) -> Self {
+        match source {
+            IdentifySource::Wiki => Self::Wiki,
+            IdentifySource::Metron => Self::Metron,
+            IdentifySource::Comicinfo => Self::Comicinfo,
+        }
+    }
 }
 
 /// One file OR folder entry. NOTE: `did` == "is dir". `identified` is tri-state (files only):
@@ -115,7 +128,7 @@ pub struct AppSettings {
     pub output_dirs: Vec<String>,
     pub api_url: String,
     pub download_dir: String,
-    pub wiki_search: bool,
+    pub identify_source: IdentifySource,
     pub rescan_on_startup: bool,
     pub rotating_fetch: bool,
 }
@@ -129,7 +142,7 @@ pub struct SettingsUpdate {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub download_dir: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub wiki_search: Option<bool>,
+    pub identify_source: Option<IdentifySource>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub rescan_on_startup: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -266,6 +279,19 @@ pub fn clean_wiki_text(text: &str) -> String {
 }
 
 impl WikiComic {
+    pub fn attribution(&self) -> String {
+        self.extra
+            .get("attribution")
+            .and_then(|v| v.as_array())
+            .map(|a| {
+                a.iter()
+                    .filter_map(|x| x.get("source")?.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            })
+            .unwrap_or_default()
+    }
+
     pub fn cover(&self) -> String {
         self.extra
             .get("cover")
@@ -298,6 +324,17 @@ pub struct IdentifyResponse {
     pub identified: Option<bool>,
     pub comic: Option<WikiComic>,
     pub meta_source: Option<MetaSource>,
+    #[serde(default)]
+    pub queued: bool,
+    #[serde(default)]
+    pub paused: bool,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct MetronStatus {
+    pub key_set: bool,
+    pub paused: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -618,10 +655,10 @@ mod tests {
     #[test]
     fn settings_update_omits_output_dirs_and_nones() {
         let v = serde_json::to_value(SettingsUpdate {
-            wiki_search: Some(true),
+            identify_source: Some(IdentifySource::Metron),
             ..Default::default()
         })
         .unwrap();
-        assert_eq!(v, serde_json::json!({"wikiSearch": true}));
+        assert_eq!(v, serde_json::json!({"identifySource": "metron"}));
     }
 }

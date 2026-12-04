@@ -829,6 +829,7 @@ pub fn comic_card<V: EventEmitter<Navigate> + 'static>(
                 let source = info.meta_source.map(|m| match m {
                     MetaSource::Wiki => "From wiki",
                     MetaSource::Comicinfo => "From ComicInfo.xml",
+                    MetaSource::Metron => "From Metron",
                 });
                 div()
                     .flex()
@@ -860,6 +861,7 @@ pub fn comic_card<V: EventEmitter<Navigate> + 'static>(
                             .map(|d| d.display())
                             .unwrap_or_default(),
                     ))
+                    .children(info_row("Credit", c.attribution()))
                     .into_any_element()
             });
 
@@ -999,17 +1001,25 @@ pub(crate) fn refresh_comic(stores: &Stores, uid: &str, cx: &mut App) {
                 Ok(()) => stores.thumbs.update(cx, |t, cx| t.reload(&uid, cx)),
                 Err(e) => crate::ui::toast::error(cx, e.to_string()),
             }
-            if let Ok(r) = ident {
-                let found =
-                    r.identified == Some(true) && r.comic.is_some() && r.meta_source.is_some();
-                let (comic, meta) = if found {
-                    (r.comic, r.meta_source)
-                } else {
-                    (None, None)
-                };
-                stores
-                    .identify
-                    .update(cx, |s, cx| s.set_identified(&uid, comic, meta, cx));
+            match ident {
+                Err(e) => crate::ui::toast::error(cx, e.to_string()),
+                Ok(r) if r.queued || r.paused => {
+                    stores
+                        .identify
+                        .update(cx, |s, cx| s.wait(&uid, r.paused, cx));
+                }
+                Ok(r) => {
+                    let found =
+                        r.identified == Some(true) && r.comic.is_some() && r.meta_source.is_some();
+                    let (comic, meta) = if found {
+                        (r.comic, r.meta_source)
+                    } else {
+                        (None, None)
+                    };
+                    stores
+                        .identify
+                        .update(cx, |s, cx| s.set_identified(&uid, comic, meta, cx));
+                }
             }
         });
     })

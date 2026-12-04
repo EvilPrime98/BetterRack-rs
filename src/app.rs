@@ -10,6 +10,7 @@ use gpui::{
 };
 
 use crate::api::ApiClient;
+use crate::model::IdentifySource;
 use crate::platform::server_process::{self, Launch, ServerProcess};
 use crate::platform::{close_guard, logging, server_config, update_check, webview};
 use crate::route::{GoBack, History, Navigate, OpenFile, Route, window_title};
@@ -333,9 +334,11 @@ impl AppRoot {
             let settings = runtime::run(async move { client.settings().await });
             let (_, _, settings) = futures_util::future::join3(library, comics, settings).await;
 
+            let mut in_background = false;
             let rescan = match settings {
                 Ok(s) => {
                     let rescan = s.rescan_on_startup;
+                    in_background = s.identify_source == IdentifySource::Metron;
                     cx.update(|cx| {
                         stores.settings.update(cx, |st, cx| {
                             st.settings = s;
@@ -353,12 +356,15 @@ impl AppRoot {
 
             let has_library = cx.update(|cx| !stores.library.read(cx).groups.is_empty());
             if rescan && has_library {
-                // Long-running: the loader stays up and shows "Identifying library X/Y".
                 let identify =
                     cx.update(|cx| stores.library.update(cx, |s, cx| s.identify_library(cx)));
-                this.update(cx, |this, _| this.boot = Boot::Identifying)
-                    .ok();
-                identify.await;
+                if in_background {
+                    identify.detach();
+                } else {
+                    this.update(cx, |this, _| this.boot = Boot::Identifying)
+                        .ok();
+                    identify.await;
+                }
             }
 
             this.update(cx, |this, cx| {
