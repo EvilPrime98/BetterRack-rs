@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import type { ReleaseDate, WikiComic } from 'better-wiki';
 import styles from './comic-card.module.css';
 import type { TMetaSource } from '@/library.types';
@@ -7,12 +8,23 @@ import { writerHref } from '@/lib/writer-filter';
 import { Loader } from '@/components/loader/loader';
 import { FandomIcon } from '@/icons/fandom.icon';
 import { XmlIcon } from '@/icons/xml.icon';
+import { MetronIcon } from '@/icons/metron.icon';
+import { ExternalLink } from '@/components/external-link/external-link';
 //import { CrButton } from '../cr-button/cr-button';
 
 const metaSourceLabel: Record<TMetaSource, string> = {
     wiki: 'From wiki',
     comicinfo: 'From ComicInfo.xml',
+    metron: 'From Metron',
 };
+
+const metaSourceIcon: Record<TMetaSource, ReactNode> = {
+    wiki: <FandomIcon size={11} />,
+    comicinfo: <XmlIcon size={15} color="#334155" />,
+    metron: <MetronIcon size={13} color="#334155" />,
+};
+
+type TAttributed = { attribution?: { source: string; url: string }[] };
 
 function formatReleaseDate(releaseDate?: ReleaseDate | null): string {
     const { releaseMonth, releaseDay, releaseYear } = releaseDate || {};
@@ -48,6 +60,7 @@ export function ComicCardInfo({
     const released = formatReleaseDate(comic?.releaseDate);
 
     const writers = comic?.credits?.writers || [];
+    const attribution = (comic as WikiComic & TAttributed).attribution ?? [];
 
     //const viewMoreURL = `/details/${comic?.pageId}?sourceWiki=${comic?.sourceWiki}`;
 
@@ -60,11 +73,7 @@ export function ComicCardInfo({
                     aria-label={metaSourceLabel[metaSource]}
                     title={metaSourceLabel[metaSource]}
                 >
-                    {metaSource === 'wiki' ? (
-                        <FandomIcon size={11} />
-                    ) : (
-                        <XmlIcon size={15} color="#334155" />
-                    )}
+                    {metaSourceIcon[metaSource]}
                 </div>
             )}
 
@@ -90,6 +99,17 @@ export function ComicCardInfo({
             <InfoRow label="Artist" value={(comic?.credits?.artists || []).join(', ')} />
 
             <InfoRow label="Released" value={released} />
+
+            <InfoRow label="Credit" value={attribution.map((a) => a.source).join(', ')}>
+                {attribution.map((a, i) => (
+                    <span key={a.url}>
+                        {i > 0 && ', '}
+                        <ExternalLink href={a.url} onClick={(e) => e.stopPropagation()}>
+                            {a.source}
+                        </ExternalLink>
+                    </span>
+                ))}
+            </InfoRow>
 
             {/* <CrButton
                 text="View More"

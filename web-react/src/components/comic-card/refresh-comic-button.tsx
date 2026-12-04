@@ -3,6 +3,7 @@ import styles from './refresh-comic-button.module.css';
 import { RefreshIcon } from '@/icons/refresh-icon';
 import { retryThumbnail, reidentifyFile } from '@/services/library.service';
 import { useComicIdentStore } from '@/stores/comicIdent.store';
+import { toast } from '@/services/toast.service';
 
 export function RefreshComicButton({ uid, onRefreshed }: { uid: string; onRefreshed: () => void }) {
     const [isRefreshing, setIsRefreshing] = useState(false);
@@ -12,9 +13,14 @@ export function RefreshComicButton({ uid, onRefreshed }: { uid: string; onRefres
         setIsRefreshing(true);
         Promise.allSettled([retryThumbnail(uid), reidentifyFile(uid)])
             .then(([, identifyResult]) => {
-                if (identifyResult.status !== 'fulfilled') return;
-                const { identified, comic, metaSource } = identifyResult.value;
-                if (identified && comic && metaSource) {
+                if (identifyResult.status !== 'fulfilled') {
+                    toast.error(identifyResult.reason?.message || 'Failed to re-identify.');
+                    return;
+                }
+                const { identified, comic, metaSource, queued, paused } = identifyResult.value;
+                if (queued || paused) {
+                    useComicIdentStore.getState().setLastQueued({ uid, paused: paused === true });
+                } else if (identified && comic && metaSource) {
                     useComicIdentStore.getState().setLastIdentified({ uid, comic, metaSource });
                 } else {
                     useComicIdentStore.getState().setLastUnidentified({ uid });

@@ -1,8 +1,15 @@
+export type TIdentifySource = 'wiki' | 'metron' | 'comicinfo';
+
+export interface IMetronStatus {
+    keySet: boolean;
+    paused: string | null;
+}
+
 export interface IAppSettings {
     outputDirs: string[];
     apiUrl: string;
     downloadDir: string;
-    wikiSearch: boolean;
+    identifySource: TIdentifySource;
     rescanOnStartup: boolean;
     rotatingFetch: boolean;
 }

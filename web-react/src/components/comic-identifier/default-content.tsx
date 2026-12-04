@@ -5,15 +5,19 @@ import { Loader } from '../loader/loader';
 export function IdentifierDefaultContent({
     isSearching,
     search,
+    site,
+    error,
 }: {
     isSearching: boolean;
     search: string;
+    site: string;
+    error: string;
 }) {
     const itemUid = useComicIdentStore((s) => s.itemUid);
 
-    const message = search.trim()
-        ? 'No comics found'
-        : `Start typing to search the wiki for item: ${itemUid}`;
+    const message =
+        error ||
+        (search.trim() ? 'No comics found' : `Start typing to search ${site} for item: ${itemUid}`);
 
     return (
         <div>

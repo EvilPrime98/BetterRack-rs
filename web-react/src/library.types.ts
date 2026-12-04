@@ -1,6 +1,11 @@
 import type { WikiComic } from 'better-wiki';
 
-export type TMetaSource = 'wiki' | 'comicinfo';
+export type TMetaSource = 'wiki' | 'comicinfo' | 'metron';
+
+export type TIdentification = Pick<ILibraryResponseItem, 'identified' | 'comic' | 'metaSource'> & {
+    queued?: boolean;
+    paused?: boolean;
+};
 
 export interface ILibraryItem {
     id: number;

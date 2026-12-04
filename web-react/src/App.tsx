@@ -55,7 +55,10 @@ export function App() {
                     useSettingsStore.getState().settings.rescanOnStartup &&
                     useLibraryStore.getState().groups.length > 0
                 ) {
-                    await useLibraryStore.getState().identifyLibrary();
+                    const identifying = useLibraryStore.getState().identifyLibrary();
+                    if (useSettingsStore.getState().settings.identifySource !== 'metron') {
+                        await identifying;
+                    }
                 }
 
                 useUserPrefStore.getState().init();
