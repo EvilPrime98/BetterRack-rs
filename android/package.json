@@ -5,6 +5,7 @@
   "scripts": {
     "tauri": "tauri",
     "android:apk": "tauri android build --apk --debug --target aarch64 x86_64",
+    "android:apk:release": "tauri android build --apk --split-per-abi --target aarch64 x86_64",
     "android:dev": "tauri android dev"
   },
   "devDependencies": {
