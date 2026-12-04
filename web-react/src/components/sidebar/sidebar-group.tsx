@@ -8,7 +8,6 @@ import { FolderIcon } from '@/icons/folder.icon';
 import { FolderPlusIcon } from '@/icons/folder-plus.icon';
 import { ChevronDownIcon } from '@/icons/chevron.icon';
 import type { ILibraryGroup } from '@/library.types';
-import { useCanManageFolder } from '@/hooks/useCanManageFolder';
 
 export function SideBarGroup({ group }: { group: ILibraryGroup }) {
     const listId = useId();
@@ -16,7 +15,6 @@ export function SideBarGroup({ group }: { group: ILibraryGroup }) {
     const toggleGroup = useSidebarStore((s) => s.toggleGroup);
     const getLibraryItems = useLibraryStore((s) => s.getLibraryItems);
     const { openNewFolderModal } = useNewFolderModalContext();
-    const canManage = useCanManageFolder(group.uid);
 
     function toggle() {
         toggleGroup(group.uid);
@@ -53,19 +51,17 @@ export function SideBarGroup({ group }: { group: ILibraryGroup }) {
                         <ChevronDownIcon size={14} />
                     </span>
                 </button>
-                {canManage && (
-                    <button
-                        type="button"
-                        className={styles.groupHeaderAction}
-                        aria-label={`New folder in ${group.name}`}
-                        title={`New folder in ${group.name}`}
-                        onClick={onNewFolder}
-                    >
-                        <span aria-hidden="true">
-                            <FolderPlusIcon size={14} />
-                        </span>
-                    </button>
-                )}
+                <button
+                    type="button"
+                    className={styles.groupHeaderAction}
+                    aria-label={`New folder in ${group.name}`}
+                    title={`New folder in ${group.name}`}
+                    onClick={onNewFolder}
+                >
+                    <span aria-hidden="true">
+                        <FolderPlusIcon size={14} />
+                    </span>
+                </button>
             </div>
 
             <div

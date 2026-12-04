@@ -16,7 +16,6 @@ use crate::model::{FilterOption, LibraryEntry, ReadFilter, StoreBookmark};
 use crate::route::{GoBack, Navigate};
 use crate::state::Stores;
 use crate::state::library::apply_sort;
-use crate::ui::components::button::{ButtonVariant, button};
 use crate::ui::components::items_grid::{
     GridScroll, PAGE_PAD_X, available_width, items_grid, merge_bookmarks,
 };
@@ -251,6 +250,16 @@ impl Render for LibraryPage {
                         "Actions",
                         vec![
                             (
+                                "New folder",
+                                true,
+                                Rc::new({
+                                    let parent = self.uid.clone();
+                                    move |cx: &mut gpui::App| {
+                                        crate::ui::modals::open_new_folder(cx, parent.clone())
+                                    }
+                                }) as Rc<dyn Fn(&mut gpui::App)>,
+                            ),
+                            (
                                 "Mark entire folder as read",
                                 !unread.is_empty(),
                                 Rc::new(move |cx: &mut gpui::App| {
@@ -280,15 +289,6 @@ impl Render for LibraryPage {
                         ],
                         &self.stores.prefs,
                         cx,
-                    ))
-                    .child(button(
-                        "new-folder",
-                        "New Folder",
-                        ButtonVariant::Secondary,
-                        {
-                            let parent = self.uid.clone();
-                            move |_, _, cx| crate::ui::modals::open_new_folder(cx, parent.clone())
-                        },
                     ))
                     .child(view_controls(
                         read_filter,
