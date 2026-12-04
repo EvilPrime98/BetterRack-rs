@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useId, useState, type ReactNode } from 'react';
 import styles from './settings.page.module.css';
 import { Layout } from '@/layout';
 import { useSettingsStore } from '@/stores/settings.store';
@@ -29,17 +29,74 @@ type SettingsDraft = Pick<
 >;
 type SetDraft = React.Dispatch<React.SetStateAction<SettingsDraft>>;
 
-const SOURCE_TIP =
+const SOURCE_HINT =
     'Only the chosen source is used. Comics already identified keep their metadata until you re-identify them.';
 
-const STRETCH_PAGES_TIP =
-    'In horizontal reading modes, slightly stretch pages that nearly match the screen, hiding the side strips. Applies immediately.';
+const STRETCH_PAGES_HINT =
+    'Slightly stretch pages that nearly match the screen, hiding the side strips.';
 
-const TAP_TO_TURN_TIP =
-    'In horizontal reading modes, a tap on a side third of the screen turns the page. Applies immediately.';
+const TAP_TO_TURN_HINT = 'A tap on a side third of the screen turns the page.';
 
-const ROTATING_FETCH_TIP =
+const ROTATING_FETCH_HINT =
     'Send every download through the rotating fetch (changing identity per attempt). When off, only PixelDrain hosts use it.';
+
+function SettingsSection({
+    title,
+    description,
+    children,
+}: {
+    title: string;
+    description: string;
+    children: ReactNode;
+}) {
+    const titleId = useId();
+
+    return (
+        <section className={styles.section} aria-labelledby={titleId}>
+            <div className={styles.sectionHead}>
+                <h2 id={titleId} className={styles.sectionTitle}>
+                    {title}
+                </h2>
+
+                <p className={styles.hint}>{description}</p>
+            </div>
+
+            <div className={styles.sectionBody}>{children}</div>
+        </section>
+    );
+}
+
+function CheckOption({
+    text,
+    hint,
+    checked,
+    onChange,
+}: {
+    text: string;
+    hint?: string;
+    checked: boolean;
+    onChange: (checked: boolean) => void;
+}) {
+    const hintId = useId();
+
+    return (
+        <div className={styles.option}>
+            <BRCheckbox
+                className={styles.check}
+                text={text}
+                checked={checked}
+                aria-describedby={hint ? hintId : undefined}
+                onChange={(e) => onChange(e.currentTarget.checked)}
+            />
+
+            {hint && (
+                <p id={hintId} className={`${styles.hint} ${styles.checkHint}`}>
+                    {hint}
+                </p>
+            )}
+        </div>
+    );
+}
 
 function ServerSection() {
     const remote = isRemoteModeEnabled();
@@ -56,93 +113,91 @@ function ServerSection() {
     }
 
     return (
-        <section className={styles.section}>
-            <h2 className={styles.sectionTitle}>Server</h2>
+        <SettingsSection title="Server" description="The server this app talks to.">
+            <div className={styles.serverRow}>
+                <div className={styles.serverInfo}>
+                    <p className={styles.serverUrl}>
+                        {getStoredServerUrl() ||
+                            (isOnDeviceServer() ? 'This device' : 'No server configured')}
+                    </p>
 
-            <p className={styles.serverUrl}>
-                {getStoredServerUrl() ||
-                    (isOnDeviceServer() ? 'This device' : 'No server configured')}
-            </p>
+                    <p className={styles.hint}>
+                        {remote ? 'Remote server' : 'Local server started by BetterRack'}
+                    </p>
+                </div>
 
-            <p className={styles.serverKind}>
-                {remote ? 'Remote server' : 'Local server started by BetterRack'}
-            </p>
+                <div className={styles.buttonRow}>
+                    <BRButton
+                        text="Change server"
+                        variant="secondary"
+                        onClick={() => useServerModalStore.getState().openServerModal()}
+                    />
 
-            <div className={styles.buttonRow}>
-                <BRButton
-                    text="Change server"
-                    variant="secondary"
-                    onClick={() => useServerModalStore.getState().openServerModal()}
-                />
-
-                {remote && (
-                    <BRButton text="Unlink server" variant="secondary" onClick={onUnlinkServer} />
-                )}
+                    {remote && (
+                        <BRButton
+                            text="Unlink server"
+                            variant="secondary"
+                            onClick={onUnlinkServer}
+                        />
+                    )}
+                </div>
             </div>
-        </section>
+        </SettingsSection>
     );
 }
 
 function DownloadsSection({ draft, setDraft }: { draft: SettingsDraft; setDraft: SetDraft }) {
     return (
-        <section className={styles.section}>
-            <div className={styles.fieldGroup}>
-                <h2 className={styles.sectionTitle}>Downloads</h2>
+        <SettingsSection title="Downloads" description="Where and how comics are downloaded.">
+            <div className={styles.field}>
+                <label className={styles.label} htmlFor="settings-downloadDir">
+                    Download folder
+                </label>
 
-                <div className={styles.field}>
-                    <label className={styles.label} htmlFor="settings-downloadDir">
-                        Download folder
-                    </label>
-
-                    <div className={styles.addRow}>
-                        <input
-                            id="settings-downloadDir"
-                            type="text"
-                            className={styles.input}
-                            placeholder="/path/to/downloads"
-                            value={draft.downloadDir ?? ''}
-                            onChange={(e) =>
-                                setDraft((d) => ({ ...d, downloadDir: e.target.value }))
-                            }
-                        />
-                    </div>
-                </div>
-
-                <div className={styles.tipWrap} title={ROTATING_FETCH_TIP}>
-                    <BRCheckbox
-                        text="Rotate identity"
-                        checked={draft.rotatingFetch}
-                        onChange={(e) => {
-                            const checked = e.currentTarget.checked;
-                            setDraft((d) => ({ ...d, rotatingFetch: checked }));
-                        }}
-                    />
-                </div>
+                <input
+                    id="settings-downloadDir"
+                    type="text"
+                    className={styles.input}
+                    placeholder="/path/to/downloads"
+                    value={draft.downloadDir ?? ''}
+                    onChange={(e) => setDraft((d) => ({ ...d, downloadDir: e.target.value }))}
+                />
             </div>
-        </section>
+
+            <CheckOption
+                text="Rotate identity"
+                hint={ROTATING_FETCH_HINT}
+                checked={draft.rotatingFetch}
+                onChange={(rotatingFetch) => setDraft((d) => ({ ...d, rotatingFetch }))}
+            />
+        </SettingsSection>
     );
 }
 
 function StoreSection({ setDraft }: { setDraft: SetDraft }) {
     return (
-        <section className={styles.section}>
-            <div className={styles.fieldGroup}>
-                <h2 className={styles.sectionTitle}>Store configuration</h2>
-
-                <TextField
-                    fieldKey="apiUrl"
-                    label="API URL"
-                    placeholder="https://example.com/wp-json/wp/v2"
-                    onChange={(e) =>
-                        setDraft((d) => ({ ...d, apiUrl: (e.target as HTMLInputElement).value }))
-                    }
-                />
-            </div>
-        </section>
+        <SettingsSection title="Store configuration" description="The API the store reads from.">
+            <TextField
+                fieldKey="apiUrl"
+                label="API URL"
+                placeholder="https://example.com/wp-json/wp/v2"
+                onChange={(e) =>
+                    setDraft((d) => ({ ...d, apiUrl: (e.target as HTMLInputElement).value }))
+                }
+            />
+        </SettingsSection>
     );
 }
 
-function LibraryFoldersSection({ outputDirs }: { outputDirs: string[] }) {
+function LibrarySection({
+    outputDirs,
+    draft,
+    setDraft,
+}: {
+    outputDirs: string[];
+    draft: SettingsDraft;
+    setDraft: SetDraft;
+}) {
     const [folderError, setFolderError] = useState('');
     const [folderPath, setFolderPath] = useState('');
 
@@ -184,12 +239,13 @@ function LibraryFoldersSection({ outputDirs }: { outputDirs: string[] }) {
     }
 
     return (
-        <section className={`${styles.section}`}>
-            <h2 className={styles.sectionTitle}>Library folders</h2>
-
+        <SettingsSection
+            title="Library folders"
+            description="Folders are added and removed right away."
+        >
             <ul className={styles.folderList}>
                 {outputDirs.length === 0 ? (
-                    <li className={styles.empty}>No library folders configured yet.</li>
+                    <li className={styles.folderEmpty}>No library folders configured yet.</li>
                 ) : (
                     outputDirs.map((dir) => (
                         <LibraryFolderRow
@@ -204,7 +260,7 @@ function LibraryFoldersSection({ outputDirs }: { outputDirs: string[] }) {
 
             <div className={styles.addRow}>
                 {isOnDeviceServer() ? (
-                    <BRButton text="Add Folder" onClick={onPickFolder} />
+                    <BRButton variant="secondary" text="Add Folder" onClick={onPickFolder} />
                 ) : (
                     <>
                         <input
@@ -219,13 +275,19 @@ function LibraryFoldersSection({ outputDirs }: { outputDirs: string[] }) {
                             }}
                         />
 
-                        <BRButton text="Add Folder" onClick={onAddFolder} />
+                        <BRButton variant="secondary" text="Add Folder" onClick={onAddFolder} />
                     </>
                 )}
             </div>
 
             <p className={styles.errorText}>{folderError}</p>
-        </section>
+
+            <CheckOption
+                text="Re-scan on start up"
+                checked={draft.rescanOnStartup}
+                onChange={(rescanOnStartup) => setDraft((d) => ({ ...d, rescanOnStartup }))}
+            />
+        </SettingsSection>
     );
 }
 
@@ -285,114 +347,92 @@ function IdentificationSection({ draft, setDraft }: { draft: SettingsDraft; setD
     }
 
     return (
-        <section className={styles.section}>
-            <div className={styles.fieldGroup}>
-                <h2 className={styles.sectionTitle}>Identification</h2>
+        <SettingsSection title="Identification" description="Where comic metadata comes from.">
+            <div className={styles.field}>
+                <span id="identify-source-label" className={styles.label}>
+                    Identify comics with
+                </span>
 
-                <div className={styles.fieldGroup}>
-                    <div className={styles.field} title={SOURCE_TIP}>
-                        <span id="identify-source-label" className={styles.label}>
-                            Identify comics with
-                        </span>
+                <BRDropdown
+                    className={styles.dropdown}
+                    aria-labelledby="identify-source-label"
+                    value={draft.identifySource}
+                    options={[
+                        { value: 'wiki', label: 'Wiki' },
+                        {
+                            value: 'metron',
+                            label: 'Metron',
+                            disabled: !metron.keySet && savedSource !== 'metron',
+                        },
+                        { value: 'comicinfo', label: 'ComicInfo.xml' },
+                    ]}
+                    onChange={(identifySource) => setDraft((d) => ({ ...d, identifySource }))}
+                />
 
-                        <BRDropdown
-                            aria-labelledby="identify-source-label"
-                            value={draft.identifySource}
-                            options={[
-                                { value: 'wiki', label: 'Wiki' },
-                                {
-                                    value: 'metron',
-                                    label: 'Metron',
-                                    disabled: !metron.keySet && savedSource !== 'metron',
-                                },
-                                { value: 'comicinfo', label: 'ComicInfo.xml' },
-                            ]}
-                            onChange={(identifySource) =>
-                                setDraft((d) => ({ ...d, identifySource }))
-                            }
-                        />
-                    </div>
+                <p className={styles.hint}>{SOURCE_HINT}</p>
+            </div>
 
-                    <div className={styles.field}>
-                        <label className={styles.label} htmlFor="metron-key">
-                            Metron API key
-                        </label>
+            <div className={styles.field}>
+                <label className={styles.label} htmlFor="metron-key">
+                    Metron API key
+                </label>
 
-                        <div className={styles.addRow}>
-                            <input
-                                id="metron-key"
-                                type="password"
-                                autoComplete="off"
-                                className={styles.input}
-                                placeholder={metron.keySet ? 'Key saved' : 'Metron API key'}
-                                value={key}
-                                onChange={(e) => setKey(e.target.value)}
-                                onKeyDown={(e) => {
-                                    if (e.key === 'Enter') onSaveKey();
-                                }}
-                            />
+                <div className={styles.addRow}>
+                    <input
+                        id="metron-key"
+                        type="password"
+                        autoComplete="off"
+                        className={styles.input}
+                        placeholder={metron.keySet ? 'Key saved' : 'Metron API key'}
+                        value={key}
+                        onChange={(e) => setKey(e.target.value)}
+                        onKeyDown={(e) => {
+                            if (e.key === 'Enter') onSaveKey();
+                        }}
+                    />
 
-                            <BRButton variant="secondary" text="Save key" onClick={onSaveKey} />
+                    <BRButton variant="secondary" text="Save key" onClick={onSaveKey} />
 
-                            {metron.keySet && (
-                                <BRButton variant="secondary" text="Remove" onClick={onRemoveKey} />
-                            )}
-                        </div>
-
-                        <p className={metron.paused ? styles.errorText : styles.empty}>{keyNote}</p>
-                    </div>
-
-                    <div className={styles.buttonRow}>
-                        <BRButton
-                            variant="secondary"
-                            text="Re-identify all"
-                            onClick={onReidentifyAll}
-                        />
-                    </div>
+                    {metron.keySet && (
+                        <BRButton variant="secondary" text="Remove" onClick={onRemoveKey} />
+                    )}
                 </div>
 
-                <BRCheckbox
-                    text="Re-scan on start up"
-                    checked={draft.rescanOnStartup}
-                    onChange={(e) => {
-                        const checked = e.currentTarget.checked;
-                        setDraft((d) => ({ ...d, rescanOnStartup: checked }));
-                    }}
-                />
+                <p className={metron.paused ? styles.errorText : styles.hint}>{keyNote}</p>
             </div>
-        </section>
+
+            <div className={styles.buttonRow}>
+                <BRButton variant="secondary" text="Re-identify all" onClick={onReidentifyAll} />
+            </div>
+        </SettingsSection>
     );
 }
 
-function PrefSection({
-    title,
-    pref,
-    text,
-    tip,
-}: {
-    title: string;
-    pref: 'stretchPages' | 'tapToTurn';
-    text: string;
-    tip: string;
-}) {
-    const checked = useUserPrefStore((s) => s.pref[pref]);
+function ReadingSection() {
+    const stretchPages = useUserPrefStore((s) => s.pref.stretchPages);
+    const tapToTurn = useUserPrefStore((s) => s.pref.tapToTurn);
 
     return (
-        <section className={styles.section}>
-            <div className={styles.fieldGroup}>
-                <h2 className={styles.sectionTitle}>{title}</h2>
+        <SettingsSection
+            title="Reading"
+            description="For horizontal reading modes. Changes apply immediately."
+        >
+            <CheckOption
+                text="Stretch pages to fill the screen"
+                hint={STRETCH_PAGES_HINT}
+                checked={stretchPages}
+                onChange={(checked) =>
+                    useUserPrefStore.getState().setPref({ stretchPages: checked })
+                }
+            />
 
-                <div className={styles.tipWrap} title={tip}>
-                    <BRCheckbox
-                        text={text}
-                        checked={checked}
-                        onChange={(e) =>
-                            useUserPrefStore.getState().setPref({ [pref]: e.currentTarget.checked })
-                        }
-                    />
-                </div>
-            </div>
-        </section>
+            <CheckOption
+                text="Tap left or right side to turn the page"
+                hint={TAP_TO_TURN_HINT}
+                checked={tapToTurn}
+                onChange={(checked) => useUserPrefStore.getState().setPref({ tapToTurn: checked })}
+            />
+        </SettingsSection>
     );
 }
 
@@ -407,6 +447,10 @@ export function SettingsPage() {
         rescanOnStartup: settings.rescanOnStartup,
         rotatingFetch: settings.rotatingFetch,
     });
+
+    const isDirty = (Object.keys(draft) as (keyof SettingsDraft)[]).some(
+        (field) => draft[field] !== settings[field],
+    );
 
     async function onSave() {
         const partial: Partial<Omit<IAppSettings, 'outputDirs'>> = { ...draft };
@@ -441,42 +485,40 @@ export function SettingsPage() {
 
     return (
         <Layout>
-            <section className={styles.page}>
+            <div className={styles.page}>
                 <header className={styles.header}>
-                    <h1 className={styles.title}>Settings</h1>
+                    <div className={`${styles.measure} ${styles.headerRow}`}>
+                        <h1 className={styles.title}>Settings</h1>
 
-                    <div className={styles.headerActions}>
-                        <p className={styles.errorText}>{settingsError}</p>
+                        <div className={styles.headerActions}>
+                            <p className={styles.errorText}>{settingsError}</p>
 
-                        <BRButton text="Save" onClick={onSave} />
+                            <div role="status">
+                                {isDirty && !settingsError && (
+                                    <span className={styles.unsaved}>Unsaved changes</span>
+                                )}
+                            </div>
+
+                            <BRButton text="Save" onClick={onSave} />
+                        </div>
                     </div>
                 </header>
 
-                <div className={styles.grid}>
-                    <div className={styles.column}>
-                        <ServerSection />
+                <div className={styles.scroller}>
+                    <div className={styles.measure}>
+                        <LibrarySection
+                            outputDirs={settings.outputDirs}
+                            draft={draft}
+                            setDraft={setDraft}
+                        />
+                        <IdentificationSection draft={draft} setDraft={setDraft} />
+                        <ReadingSection />
                         <DownloadsSection draft={draft} setDraft={setDraft} />
                         <StoreSection setDraft={setDraft} />
-                    </div>
-
-                    <div className={styles.column}>
-                        <LibraryFoldersSection outputDirs={settings.outputDirs} />
-                        <IdentificationSection draft={draft} setDraft={setDraft} />
-                        <PrefSection
-                            title="Reader"
-                            pref="stretchPages"
-                            text="Stretch pages to fill the screen"
-                            tip={STRETCH_PAGES_TIP}
-                        />
-                        <PrefSection
-                            title="Controls"
-                            pref="tapToTurn"
-                            text="Tap left or right side to turn the page"
-                            tip={TAP_TO_TURN_TIP}
-                        />
+                        <ServerSection />
                     </div>
                 </div>
-            </section>
+            </div>
         </Layout>
     );
 }
