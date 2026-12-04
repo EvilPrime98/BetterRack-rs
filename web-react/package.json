@@ -9,6 +9,7 @@
     "lint": "oxlint",
     "test": "vitest run",
     "preview": "vite preview",
+    "shot": "node shot/shot.ts",
     "android:sync": "pnpm build && cap sync android",
     "android:apk": "pnpm android:sync && cd android && gradlew assembleDebug",
     "android:apk:release": "pnpm android:sync && cd android && gradlew assembleRelease",
@@ -41,6 +42,7 @@
     "@vitejs/plugin-react": "^6.0.4",
     "oxlint": "^1.75.0",
     "prettier": "^3.9.10",
+    "puppeteer-core": "^25.19.0",
     "typescript": "~6.0.2",
     "vite": "^8.2.0",
     "vitest": "^3.2.7"
