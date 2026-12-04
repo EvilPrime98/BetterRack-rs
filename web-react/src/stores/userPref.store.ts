@@ -1,7 +1,7 @@
 import { create } from 'zustand';
 import type { TComicsTypes, TFilterOptions } from '../library.types';
 
-export type TReadingMode = 'vertical' | 'horizontal';
+export type TReadingMode = 'vertical' | 'horizontal' | 'horizontal-rtl';
 
 export interface IUserPref {
     filter: TFilterOptions;
@@ -10,6 +10,8 @@ export interface IUserPref {
     askStopDownloads: boolean;
     zoom: number;
     readingMode: TReadingMode;
+    stretchPages: boolean;
+    tapToTurn: boolean;
 }
 
 interface IUserPrefStore {
@@ -27,6 +29,8 @@ const DEFAULT_PREF: IUserPref = {
     askStopDownloads: true,
     zoom: 1,
     readingMode: 'vertical',
+    stretchPages: false,
+    tapToTurn: true,
 };
 
 export const useUserPrefStore = create<IUserPrefStore>((set, get) => ({

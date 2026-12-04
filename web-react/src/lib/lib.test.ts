@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { filterByWriter, writerFromSearch, writerHref } from './writer-filter';
 import { createShortcutRegistry } from './shortcuts';
-import { applyMove, readerMoveFor } from './reader-keys';
+import { applyMove, readerMoveFor, tapZone } from './reader-keys';
 import { installLeaveGuard } from './leave-guard';
 import { countActiveJobs, createDownloadTracker } from './active-downloads';
 import { getTopLevelDirs, visibleDirectories } from './directory-picker';
@@ -194,12 +194,20 @@ describe('store bookmarks', () => {
             entry('a', false, 'Alpha 1'),
             entry('c', false, 'Charlie 1'),
         ];
-        const merged = mergeBookmarks(items, [bm('late', 'Zulu 9'), bm('mid', 'Bravo 2')], 'Alphabetically');
+        const merged = mergeBookmarks(
+            items,
+            [bm('late', 'Zulu 9'), bm('mid', 'Bravo 2')],
+            'Alphabetically',
+        );
         expect(keys(merged)).toEqual(['f', 'a', 'mid', 'c', 'late']);
     });
 
     it('puts bookmarks last when sorted by release date', () => {
-        const merged = mergeBookmarks([entry('a', false, 'Alpha')], [bm('b', 'Aaa')], 'Release Date');
+        const merged = mergeBookmarks(
+            [entry('a', false, 'Alpha')],
+            [bm('b', 'Aaa')],
+            'Release Date',
+        );
         expect(keys(merged)).toEqual(['a', 'b']);
     });
 
@@ -294,5 +302,14 @@ describe('week', () => {
     it('labels a week range', () => {
         expect(rangeLabel(day('2026-11-11'))).toBe('Nov 11 – Nov 17');
         expect(rangeLabel(day('2024-12-31'))).toBe('Dec 31 – Jan 6');
+    });
+});
+
+describe('tap zones', () => {
+    it('splits the page into thirds', () => {
+        expect([0, 99, 100, 150, 200, 201].map((x) => tapZone(x, 300))).toEqual([
+            -1, -1, 0, 0, 0, 1,
+        ]);
+        expect(tapZone(10, 0)).toBe(0);
     });
 });

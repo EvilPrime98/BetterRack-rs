@@ -21,6 +21,7 @@ export function ReaderPageHeader({
     goToPage,
     goBack,
     onRefresh,
+    onZoomReset,
 }: {
     title: () => string;
     subsTitle: (fn: (value: string) => void) => () => void;
@@ -37,6 +38,7 @@ export function ReaderPageHeader({
     goToPage: (page: number) => void;
     goBack: () => void;
     onRefresh: () => void;
+    onZoomReset: () => void;
 }) {
     const onRefreshingChange = ($button: HTMLElement) => {
         $button.classList.toggle(styles.spinning, isRefreshing());
@@ -193,6 +195,12 @@ export function ReaderPageHeader({
                                 ],
                             }),
                         ],
+                    }),
+                    UltraComponent({
+                        component: '<button type="button">100%</button>',
+                        className: [styles.bookmarks],
+                        attributes: { 'aria-label': 'Reset zoom', title: 'Reset zoom (Ctrl+0)' },
+                        eventHandler: { click: onZoomReset },
                     }),
                     UltraComponent({
                         component: '<button type="button"></button>',

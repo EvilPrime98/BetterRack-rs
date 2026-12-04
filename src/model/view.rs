@@ -18,6 +18,8 @@ pub enum ReadingMode {
     #[default]
     Vertical,
     Horizontal,
+    #[serde(rename = "horizontal-rtl")]
+    HorizontalRtl,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -79,6 +81,7 @@ impl ReadingMode {
         match self {
             Self::Vertical => "vertical",
             Self::Horizontal => "horizontal",
+            Self::HorizontalRtl => "right to left",
         }
     }
 }

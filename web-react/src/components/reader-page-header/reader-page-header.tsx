@@ -19,6 +19,7 @@ export function ReaderPageHeader({
     goToPage,
     goBack,
     onRefresh,
+    onZoomReset,
 }: {
     title: string;
     currentPage: number;
@@ -30,6 +31,7 @@ export function ReaderPageHeader({
     goToPage: (page: number) => void;
     goBack: () => void;
     onRefresh: () => void;
+    onZoomReset: () => void;
 }) {
     const [menuOpen, setMenuOpen] = useState(false);
     const menuRef = useRef<HTMLDivElement>(null);
@@ -120,6 +122,7 @@ export function ReaderPageHeader({
                 options={[
                     { value: 'vertical', label: 'Vertical' },
                     { value: 'horizontal', label: 'Horizontal' },
+                    { value: 'horizontal-rtl', label: 'Right to left' },
                 ]}
                 onChange={onReadingModeChange}
             />
@@ -140,6 +143,16 @@ export function ReaderPageHeader({
                 />
                 {`/ ${totalPages}`}
             </span>
+
+            <button
+                type="button"
+                className={styles.toolButton}
+                aria-label="Reset zoom"
+                title="Reset zoom (Ctrl+0)"
+                onClick={onZoomReset}
+            >
+                100%
+            </button>
 
             <button
                 type="button"
