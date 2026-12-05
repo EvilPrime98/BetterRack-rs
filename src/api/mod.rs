@@ -26,6 +26,13 @@ pub enum ApiError {
 
 pub type ApiResult<T> = Result<T, ApiError>;
 
+#[derive(Debug, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Uploaded {
+    pub name: String,
+    pub in_library: bool,
+}
+
 /// Header used by the server when `BR_API_KEY` is set.
 const API_KEY_HEADER: &str = "x-br-api-key";
 
@@ -310,6 +317,23 @@ impl ApiClient {
             let _ = tokio::fs::remove_file(dest).await;
         }
         result
+    }
+
+    pub async fn upload_comic(
+        &self,
+        folder: &str,
+        name: &str,
+        data: Vec<u8>,
+    ) -> ApiResult<Uploaded> {
+        let rb = self
+            .request(Method::POST, &["api", "library", "file", "upload"])
+            .query(&[("folder", folder), ("name", name)])
+            .header(
+                reqwest::header::CONTENT_TYPE,
+                "application/vnd.comicbook+zip",
+            )
+            .body(data);
+        self.json(rb).await
     }
 
     pub async fn move_file(

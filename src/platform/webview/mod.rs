@@ -20,6 +20,7 @@ pub struct Frame {
 pub enum Event {
     Ready(Result<WebView, String>),
     Url(String),
+    Loading,
     Focused,
     History { back: bool, forward: bool },
     Blocked(String),

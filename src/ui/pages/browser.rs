@@ -1,15 +1,22 @@
+mod capture;
+
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::{
-    AppContext as _, Bounds, ClickEvent, Context, Entity, Focusable as _, InteractiveElement,
-    IntoElement, ParentElement, Pixels, Render, Rgba, SharedString, StatefulInteractiveElement,
-    Styled, Subscription, Window, canvas, div, prelude::*, px, rgb, rgba,
+    AppContext as _, AsyncApp, Bounds, ClickEvent, Context, Entity, Focusable as _,
+    InteractiveElement, IntoElement, ParentElement, Pixels, Render, Rgba, SharedString,
+    StatefulInteractiveElement, Styled, Subscription, Task, WeakEntity, Window, canvas, div,
+    prelude::*, px, rgb, rgba,
 };
 use tokio::sync::mpsc::unbounded_channel;
+use tokio::sync::oneshot;
 
-use crate::api::ApiClient;
+use br_core::download::in_flight;
+use br_server::state::AppState;
+
+use crate::api::{ApiClient, ApiError, Uploaded};
 use crate::app::COMIC_FILE_EXTENSIONS;
 use crate::model::address::{self, Address};
 use crate::platform::server_process;
@@ -22,9 +29,7 @@ use crate::state::web_bookmarks::{WebBookmark, WebBookmarks};
 use crate::ui::components::button::{ButtonVariant, button};
 use crate::ui::components::text_input::{TextInput, TextInputEvent};
 use crate::ui::icons::{Icon, icon};
-use crate::ui::{theme, toast};
-
-const IN_FLIGHT_SUFFIX: &str = ".part";
+use crate::ui::{modals, theme, toast};
 
 const OPEN_LABEL: &str = "Open in browser";
 
@@ -39,6 +44,18 @@ enum View {
 struct Download {
     path: PathBuf,
     handle: Option<ActiveDownload>,
+}
+
+#[derive(Clone, Copy)]
+enum Stage {
+    Choosing,
+    Copying { done: usize, total: usize },
+    Saving,
+}
+
+struct Capture {
+    stage: Stage,
+    _task: Task<()>,
 }
 
 pub struct BrowserPage {
@@ -58,6 +75,7 @@ pub struct BrowserPage {
     shown: bool,
     applied: Option<(Frame, bool)>,
     downloads: Vec<Download>,
+    capture: Option<Capture>,
     _subs: Vec<Subscription>,
 }
 
@@ -121,6 +139,7 @@ impl BrowserPage {
             shown: false,
             applied: None,
             downloads: Vec::new(),
+            capture: None,
             _subs: subs,
         };
         this.start(window, cx);
@@ -170,6 +189,11 @@ impl BrowserPage {
                     self.show_url(cx);
                 }
             }
+            Event::Loading => {
+                if self.cancel_capture(cx) {
+                    toast::error(cx, "Capture cancelled: the browser left the page.");
+                }
+            }
             Event::Focused => {
                 if self.address.focus_handle(cx).is_focused(window) {
                     window.blur();
@@ -188,6 +212,9 @@ impl BrowserPage {
             Event::Download(pending) => self.download(pending, cx),
             Event::Crashed => {
                 tracing::warn!("the web view's browser process exited");
+                if self.cancel_capture(cx) {
+                    toast::error(cx, "Capture cancelled: the web view stopped.");
+                }
                 for download in &mut self.downloads {
                     download.handle = None;
                 }
@@ -393,16 +420,169 @@ impl BrowserPage {
     }
 
     pub fn active_downloads(&self) -> usize {
-        self.downloads.len()
+        let capturing = self
+            .capture
+            .as_ref()
+            .is_some_and(|c| !matches!(c.stage, Stage::Choosing));
+        self.downloads.len() + usize::from(capturing)
     }
 
-    pub fn cancel_downloads(&mut self) {
+    pub fn cancel_downloads(&mut self, cx: &mut Context<Self>) {
+        self.cancel_capture(cx);
         for download in self.downloads.drain(..) {
             if let Some(handle) = &download.handle {
                 handle.cancel();
             }
             let _ = std::fs::remove_file(in_flight(&download.path));
         }
+    }
+
+    fn start_capture(&mut self, cx: &mut Context<Self>) {
+        let View::Ready(view) = &self.view else {
+            return;
+        };
+        if self.capture.is_some() {
+            return;
+        }
+        let view = view.clone();
+        let client = self.client.clone();
+        let task = cx.spawn(async move |this, cx| {
+            let saved = match client.backend().cloned() {
+                Some(backend) => capture_issue(&this, view.clone(), client, &backend, cx)
+                    .await
+                    .map(|file| file.map(|file| Saved::Here(file, backend))),
+                None => upload_issue(&this, view.clone(), client, cx)
+                    .await
+                    .map(|uploaded| uploaded.map(Saved::Uploaded)),
+            };
+            view.release_resources();
+            this.update(cx, |this, cx| {
+                this.capture = None;
+                match saved {
+                    Ok(Some(Saved::Here(file, backend))) => this.add_to_library(file, backend, cx),
+                    Ok(Some(Saved::Uploaded(file))) => this.show_uploaded(file, cx),
+                    Ok(None) => {}
+                    Err(why) => {
+                        tracing::warn!("capture failed: {why}");
+                        toast::error(cx, format!("Not saved: {why}"));
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        });
+        self.capture = Some(Capture {
+            stage: Stage::Choosing,
+            _task: task,
+        });
+        cx.notify();
+    }
+
+    fn set_stage(&mut self, stage: Stage, cx: &mut Context<Self>) {
+        if let Some(capture) = &mut self.capture {
+            capture.stage = stage;
+            cx.notify();
+        }
+    }
+
+    fn cancel_capture(&mut self, cx: &mut Context<Self>) -> bool {
+        let cancellable = self
+            .capture
+            .as_ref()
+            .is_some_and(|c| !matches!(c.stage, Stage::Saving));
+        if cancellable {
+            self.capture = None;
+            self.with_view(cx, |view| view.release_resources());
+            cx.notify();
+        }
+        cancellable
+    }
+
+    fn show_uploaded(&mut self, file: Uploaded, cx: &mut Context<Self>) {
+        let name = file.name;
+        toast::success(cx, format!("Uploaded {name}"));
+        self.stores.library.update(cx, |s, cx| s.reload(cx));
+        if !file.in_library {
+            toast::error(cx, outside_library(&name));
+        }
+    }
+
+    fn add_to_library(&mut self, file: PathBuf, backend: AppState, cx: &mut Context<Self>) {
+        let name = file
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        toast::success(cx, format!("Saved {name}"));
+        cx.spawn(async move |this, cx| {
+            let scanned = runtime::run(async move {
+                tokio::task::spawn_blocking(move || {
+                    backend.rescan_library()?;
+                    br_core::Result::Ok(backend.library.contains(&file))
+                })
+                .await
+            })
+            .await;
+            this.update(cx, |this, cx| match scanned {
+                Ok(Ok(inside)) => {
+                    this.stores.library.update(cx, |s, cx| s.reload(cx));
+                    if !inside {
+                        toast::error(cx, outside_library(&name));
+                    }
+                }
+                Ok(Err(e)) => toast::error(cx, format!("The library could not be rescanned: {e}")),
+                Err(e) => toast::error(cx, format!("The library could not be rescanned: {e}")),
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn capture_bar(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+        let stage = self.capture.as_ref()?.stage;
+        let label = match stage {
+            Stage::Choosing => "Choose where to save the comic…".to_string(),
+            Stage::Copying { done, total } => format!("Capturing page {done} of {total}…"),
+            Stage::Saving => "Saving…".to_string(),
+        };
+        Some(
+            div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .justify_between()
+                .gap(px(12.0))
+                .h(px(40.0))
+                .px(px(12.0))
+                .bg(theme::bg_panel())
+                .border_b_1()
+                .border_color(theme::border_subtle())
+                .text_size(px(12.0))
+                .text_color(theme::text_muted())
+                .child(label)
+                .when(!matches!(stage, Stage::Saving), |s| {
+                    s.child(button(
+                        "browser-capture-cancel",
+                        "Cancel",
+                        ButtonVariant::Secondary,
+                        cx.listener(|this, _, _, cx| {
+                            this.cancel_capture(cx);
+                        }),
+                    ))
+                }),
+        )
+    }
+
+    fn capture_button(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let enabled = matches!(self.view, View::Ready(_))
+            && self.capture.is_none()
+            && address::is_web_url(&self.url);
+        Self::tool_button(
+            "browser-capture",
+            Icon::Download,
+            enabled,
+            None,
+            cx.listener(|this, _, _, cx| this.start_capture(cx)),
+        )
     }
 
     fn download(&mut self, pending: PendingDownload, cx: &mut Context<Self>) {
@@ -636,6 +816,133 @@ impl BrowserPage {
     }
 }
 
+enum Saved {
+    Here(PathBuf, AppState),
+    Uploaded(Uploaded),
+}
+
+fn outside_library(name: &str) -> String {
+    format!("{name} is outside your library folders, so it will not appear in the library.")
+}
+
+const NO_PAGES: &str = "no comic pages were found on this page.";
+
+fn app_closing<E>(_: E) -> String {
+    "the app is closing.".into()
+}
+
+async fn capture_issue(
+    this: &WeakEntity<BrowserPage>,
+    view: Rc<WebView>,
+    client: ApiClient,
+    backend: &AppState,
+    cx: &mut AsyncApp,
+) -> Result<Option<PathBuf>, String> {
+    let issue = capture::locate(&view).await?.ok_or(NO_PAGES)?;
+
+    let folder = download_dir(client, backend).await.ok();
+    let name = issue.file_name();
+    let chosen = runtime::run(async move {
+        let mut dialog = rfd::AsyncFileDialog::new()
+            .add_filter("Comic archive", &["cbz"])
+            .set_file_name(name);
+        if let Some(folder) = folder {
+            dialog = dialog.set_directory(folder);
+        }
+        dialog.save_file().await.map(|f| f.path().to_path_buf())
+    })
+    .await;
+    let Some(path) = chosen else {
+        return Ok(None);
+    };
+    let path = with_cbz_extension(path);
+
+    let pages = copy_pages(this, &view, &issue, cx).await?;
+    let info = issue.info();
+    cx.background_executor()
+        .spawn(async move {
+            br_core::cbz::write(&path, &pages, &info)
+                .map(|()| Some(path.clone()))
+                .map_err(|e| format!("{}: {e}", path.display()))
+        })
+        .await
+}
+
+async fn upload_issue(
+    this: &WeakEntity<BrowserPage>,
+    view: Rc<WebView>,
+    client: ApiClient,
+    cx: &mut AsyncApp,
+) -> Result<Option<Uploaded>, String> {
+    let issue = capture::locate(&view).await?.ok_or(NO_PAGES)?;
+
+    let (chosen, folder) = oneshot::channel();
+    cx.update(|cx| {
+        modals::open_download_dir(cx, move |dir, _| {
+            let _ = chosen.send(dir);
+        })
+    });
+    let Ok(Some(folder)) = folder.await else {
+        return Ok(None);
+    };
+
+    let pages = copy_pages(this, &view, &issue, cx).await?;
+    let info = issue.info();
+    let data = cx
+        .background_executor()
+        .spawn(async move { br_core::cbz::bytes(&pages, &info) })
+        .await
+        .map_err(|e| e.to_string())?;
+    let name = issue.file_name();
+    runtime::run(async move { client.upload_comic(&folder, &name, data).await })
+        .await
+        .map(Some)
+        .map_err(|e| match e {
+            ApiError::Server { status: 404, .. } => {
+                "the server does not accept uploads yet. Update it.".into()
+            }
+            ApiError::Server { status: 413, .. } => {
+                "the file is too large for the server or a proxy in front of it.".into()
+            }
+            e => format!("the upload failed: {e}"),
+        })
+}
+
+async fn copy_pages(
+    this: &WeakEntity<BrowserPage>,
+    view: &WebView,
+    issue: &capture::Snapshot,
+    cx: &mut AsyncApp,
+) -> Result<Vec<Vec<u8>>, String> {
+    let total = issue.page_count();
+    this.update(cx, |this, cx| {
+        this.set_stage(Stage::Copying { done: 0, total }, cx)
+    })
+    .map_err(app_closing)?;
+    let executor = cx.background_executor().clone();
+    let mut shown = cx.clone();
+    let pages = capture::pages(view, issue, executor, |done, total| {
+        this.update(&mut shown, |this, cx| {
+            this.set_stage(Stage::Copying { done, total }, cx)
+        })
+        .ok();
+    })
+    .await?;
+
+    this.update(cx, |this, cx| this.set_stage(Stage::Saving, cx))
+        .map_err(app_closing)?;
+    Ok(pages)
+}
+
+fn with_cbz_extension(path: PathBuf) -> PathBuf {
+    if br_core::archive::extension(&path.to_string_lossy()) == "cbz" {
+        return path;
+    }
+    let mut name = path.into_os_string();
+    name.push(".cbz");
+    br_core::pack::dedupe(Path::new(&name))
+}
+
 async fn destination(
     client: ApiClient,
     name: &str,
@@ -650,6 +957,11 @@ async fn destination(
                 .into(),
         );
     };
+    let dir = download_dir(client, &backend).await?;
+    Ok((dir, backend))
+}
+
+async fn download_dir(client: ApiClient, backend: &AppState) -> Result<PathBuf, String> {
     let settings = runtime::run(async move { client.settings().await })
         .await
         .map_err(|e| e.to_string())?;
@@ -658,7 +970,7 @@ async fn destination(
     }
     let dir = PathBuf::from(backend.downloads.full_path(Some(&settings.download_dir)));
     std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-    Ok((dir, backend))
+    Ok(dir)
 }
 
 fn refuse(pending: PendingDownload, message: String, link: String, cx: &mut gpui::App) {
@@ -683,12 +995,6 @@ fn domain(url: &str) -> String {
 
 fn is_comic_archive(name: &str) -> bool {
     COMIC_FILE_EXTENSIONS.contains(&br_core::archive::extension(name).as_str())
-}
-
-fn in_flight(path: &Path) -> PathBuf {
-    let mut name = path.as_os_str().to_owned();
-    name.push(IN_FLIGHT_SUFFIX);
-    name.into()
 }
 
 fn profile_dir() -> PathBuf {
@@ -746,6 +1052,7 @@ impl Render for BrowserPage {
                     .border_color(rgba(0xffffff24))
                     .child(self.address.clone()),
             )
+            .child(self.capture_button(cx))
             .child(self.star_button(cx))
             .child(self.shield_button(cx))
             .child(self.blocker_settings_button(cx))
@@ -797,6 +1104,7 @@ impl Render for BrowserPage {
             .min_w_0()
             .min_h_0()
             .child(toolbar)
+            .children(self.capture_bar(cx))
             .children(self.bookmarks_bar(cx))
             .child(
                 div()
