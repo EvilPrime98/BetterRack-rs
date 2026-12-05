@@ -434,6 +434,15 @@ impl Library {
         self.read().roots.clone()
     }
 
+    pub fn contains(&self, file: &Path) -> bool {
+        file.canonicalize().is_ok_and(|file| {
+            self.roots()
+                .iter()
+                .filter_map(|root| Path::new(root).canonicalize().ok())
+                .any(|root| file.starts_with(root))
+        })
+    }
+
     fn mutate(&self, uid: &str, f: impl FnOnce(&mut LibraryEntry)) -> Option<LibraryEntry> {
         let mut s = self.write();
         let &i = s.by_uid.get(uid)?;
