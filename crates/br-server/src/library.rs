@@ -2,18 +2,25 @@
 //! 500 `{ error: true, message }` with the controller's own wording (identify and re-identify pass
 //! the model's message through, a rejected move and a device folder without write access are 400s).
 
+use crate::error::ApiError;
+use crate::routes::known_folders;
 use crate::state::AppState;
 use axum::Json;
 use axum::body::Bytes;
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
+use br_core::download::{in_flight, sanitize_filename};
 use br_core::jobs::{JobRequest, JobState};
 use br_core::library::{LibraryEntry, parse_page_option};
 use br_core::metron::Pending;
+use br_core::pack::dedupe_where;
 use br_core::settings::IdentifySource;
 use br_core::{CoreError, Result as CoreResult};
 use serde_json::{Map, Value, json};
+use std::fs::File;
+use std::io::Write as _;
+use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 const IDENTIFY_LIBRARY_RESOURCE: &str = "identify-library";
@@ -213,6 +220,59 @@ pub async fn refresh(State(s): State<AppState>, Query(params): Params) -> Respon
         }
         None => server_error(MESSAGE),
     }
+}
+
+pub async fn upload_file(
+    State(s): State<AppState>,
+    Query(params): Params,
+    body: Bytes,
+) -> Result<Json<Value>, ApiError> {
+    let param = |key| query(&params, key).unwrap_or_default().to_string();
+    let (folder, name) = (param("folder"), sanitize_filename(&param("name")));
+    if name.starts_with('.') || br_core::archive::extension(&name) != "cbz" {
+        return Err(ApiError::bad_request("A .cbz file name is required."));
+    }
+    if !body.starts_with(b"PK\x03\x04") {
+        return Err(ApiError::bad_request("The file is not a .cbz archive."));
+    }
+    tokio::task::spawn_blocking(move || {
+        if !known_folders(&s)?.contains(&folder) {
+            return Err(ApiError::bad_request("Unknown folder."));
+        }
+        if folder.starts_with(br_core::tree_fs::PREFIX) {
+            return Err(ApiError::bad_request(
+                "Uploading to a device folder is not supported.",
+            ));
+        }
+        let saved = save_new(std::path::Path::new(&folder), &name, &body)
+            .map_err(|e| ApiError::unprocessable(format!("The file could not be saved: {e}")))?;
+        if let Err(e) = s.rescan_library() {
+            tracing::error!(err = %e, "failed to scan after an upload");
+        }
+        Ok(Json(json!({
+            "name": saved.file_name().map(|n| n.to_string_lossy()),
+            "inLibrary": s.library.contains(&saved),
+        })))
+    })
+    .await
+    .map_err(|e| ApiError::Internal(e.to_string()))?
+}
+
+fn save_new(folder: &std::path::Path, name: &str, data: &[u8]) -> std::io::Result<PathBuf> {
+    let target = dedupe_where(&folder.join(name), |p| p.exists() || in_flight(p).exists());
+    let part = in_flight(&target);
+    let mut file = File::create_new(&part)?;
+    let written = file
+        .write_all(data)
+        .and_then(|()| file.sync_all())
+        .and_then(|()| {
+            drop(file);
+            std::fs::rename(&part, &target)
+        });
+    if written.is_err() {
+        let _ = std::fs::remove_file(&part);
+    }
+    written.map(|()| target)
 }
 
 /// Shared tail of the mutating endpoints: run `work`, answer `success` or the 500 `failure`.

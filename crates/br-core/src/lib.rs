@@ -1,6 +1,7 @@
 //! BetterRack domain + services. No HTTP framework here.
 
 pub mod archive;
+pub mod cbz;
 pub mod collate;
 pub mod comic_data;
 pub mod comic_info;

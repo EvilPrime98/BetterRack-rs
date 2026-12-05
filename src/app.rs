@@ -409,7 +409,7 @@ impl AppRoot {
             this.update(cx, |this, cx| {
                 this.close = if close { Close::Confirmed } else { Close::Idle };
                 if let (true, Some(browser)) = (close, &this.browser) {
-                    browser.update(cx, |b, _| b.cancel_downloads());
+                    browser.update(cx, |b, cx| b.cancel_downloads(cx));
                 }
             })
             .ok();

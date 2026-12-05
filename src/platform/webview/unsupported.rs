@@ -39,6 +39,15 @@ impl WebView {
     pub fn page(&self) -> Option<(String, String)> {
         match *self {}
     }
+    pub async fn run_script(&self, _: &str) -> Result<String, String> {
+        match *self {}
+    }
+    pub async fn loaded_resource(&self, _: &str) -> Result<String, String> {
+        match *self {}
+    }
+    pub fn release_resources(&self) {
+        match *self {}
+    }
     pub fn apply(&self, _: Frame, _: bool) {
         match *self {}
     }

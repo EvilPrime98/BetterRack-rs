@@ -18,6 +18,7 @@ pub mod store;
 pub mod thumbnail;
 pub mod wiki;
 
+use axum::extract::DefaultBodyLimit;
 use axum::http::StatusCode;
 use axum::response::Response;
 use axum::routing::{any, delete, get, patch, post};
@@ -55,6 +56,8 @@ fn web_service(dir: &Path) -> Router {
         .route("/read/{*rest}", any(not_found))
         .fallback_service(files)
 }
+
+const MAX_UPLOAD_BYTES: usize = 1 << 30;
 
 pub fn app(state: AppState) -> Router {
     app_with_web(state, web_dir_from_env())
@@ -96,6 +99,10 @@ pub fn app_with_web(state: AppState, web_dir: Option<PathBuf>) -> Router {
             post(library::create_folder).delete(library::delete_folder),
         )
         .route("/api/library/file", delete(library::delete_file))
+        .route(
+            "/api/library/file/upload",
+            post(library::upload_file).layer(DefaultBodyLimit::max(MAX_UPLOAD_BYTES)),
+        )
         .route("/api/library/file/move", post(library::move_file))
         .route("/api/library/folder/flatten", post(library::flatten_folder))
         .route(

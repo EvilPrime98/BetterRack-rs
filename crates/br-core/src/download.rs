@@ -34,6 +34,12 @@ const CLOUDFLARE_CHALLENGE_MARKERS: [&str; 6] = [
     "cf-challenge",
 ];
 
+pub fn in_flight(path: &Path) -> PathBuf {
+    let mut name = path.as_os_str().to_owned();
+    name.push(IN_FLIGHT_SUFFIX);
+    name.into()
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum RetryReason {
@@ -573,7 +579,7 @@ impl Downloader {
 
         let filename = self.resolve_filename(&meta, req);
         let dest = output_dir.join(&filename);
-        let in_flight = PathBuf::from(format!("{}{IN_FLIGHT_SUFFIX}", dest.display()));
+        let part = in_flight(&dest);
         let total: u64 = meta
             .headers
             .get(CONTENT_LENGTH)
@@ -588,7 +594,7 @@ impl Downloader {
 
         let result = write_body(
             body,
-            &in_flight,
+            &part,
             total,
             &total_mb,
             &req.title,
@@ -598,10 +604,10 @@ impl Downloader {
         .await;
         if let Err(e) = result {
             // A broken transfer leaves a truncated file; remove it before retrying or failing.
-            let _ = tokio::fs::remove_file(&in_flight).await;
+            let _ = tokio::fs::remove_file(&part).await;
             return Err(e);
         }
-        tokio::fs::rename(&in_flight, &dest)
+        tokio::fs::rename(&part, &dest)
             .await
             .map_err(|e| DlError::Failed(e.to_string()))?;
         Ok(dest)

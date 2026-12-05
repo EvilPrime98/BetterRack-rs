@@ -5,14 +5,16 @@ use std::sync::LazyLock;
 
 use gpui::Window;
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+use serde_json::{Value, json};
 use tokio::sync::oneshot;
 use webview2_com::Microsoft::Web::WebView2::Win32::*;
 use webview2_com::{
-    BrowserExtensionEnableCompletedHandler, CoreWebView2EnvironmentOptions,
+    BrowserExtensionEnableCompletedHandler, CallDevToolsProtocolMethodCompletedHandler,
+    ContentLoadingEventHandler, CoreWebView2EnvironmentOptions,
     CreateCoreWebView2ControllerCompletedHandler, CreateCoreWebView2EnvironmentCompletedHandler,
-    DownloadStartingEventHandler, FocusChangedEventHandler, HistoryChangedEventHandler,
-    LaunchingExternalUriSchemeEventHandler, NavigationStartingEventHandler,
-    NewWindowRequestedEventHandler, ProcessFailedEventHandler,
+    DownloadStartingEventHandler, ExecuteScriptCompletedHandler, FocusChangedEventHandler,
+    HistoryChangedEventHandler, LaunchingExternalUriSchemeEventHandler,
+    NavigationStartingEventHandler, NewWindowRequestedEventHandler, ProcessFailedEventHandler,
     ProfileAddBrowserExtensionCompletedHandler, SourceChangedEventHandler,
     StateChangedEventHandler, take_pwstr,
 };
@@ -145,6 +147,15 @@ impl WebView {
                     if let Some(core) = core {
                         let _ = tx.send(Event::Url(text(|v| core.Source(v))?));
                     }
+                    Ok(())
+                })),
+                &mut unused_token,
+            )?;
+
+            let tx = events.clone();
+            self.core.add_ContentLoading(
+                &ContentLoadingEventHandler::create(Box::new(move |_, _| {
+                    let _ = tx.send(Event::Loading);
                     Ok(())
                 })),
                 &mut unused_token,
@@ -373,6 +384,72 @@ impl WebView {
         read()
             .inspect_err(|e| tracing::warn!("could not read the page's title: {e}"))
             .ok()
+    }
+
+    pub async fn run_script(&self, script: &str) -> Result<String, String> {
+        let (tx, rx) = oneshot::channel();
+        let handler = ExecuteScriptCompletedHandler::create(Box::new(move |result, json| {
+            let _ = tx.send(result.map(|()| json));
+            Ok(())
+        }));
+        let failed = |e: windows::core::Error| format!("the page could not be read: {e}");
+        // SAFETY: a live web view, on the UI thread; the handler is reference counted.
+        unsafe { self.core.ExecuteScript(&HSTRING::from(script), &handler) }.map_err(failed)?;
+        rx.await
+            .map_err(|_| "the web view stopped".to_string())?
+            .map_err(failed)
+    }
+
+    async fn devtools(&self, method: &str, params: Value) -> Result<Value, String> {
+        let (tx, rx) = oneshot::channel();
+        let handler =
+            CallDevToolsProtocolMethodCompletedHandler::create(Box::new(move |result, json| {
+                let _ = tx.send(result.map(|()| json));
+                Ok(())
+            }));
+        let failed = |e: windows::core::Error| format!("{method} failed: {e}");
+        // SAFETY: as above.
+        unsafe {
+            self.core.CallDevToolsProtocolMethod(
+                &HSTRING::from(method),
+                &HSTRING::from(params.to_string()),
+                &handler,
+            )
+        }
+        .map_err(failed)?;
+        let json = rx
+            .await
+            .map_err(|_| "the web view stopped".to_string())?
+            .map_err(failed)?;
+        serde_json::from_str(&json).map_err(|e| format!("{method} failed: {e}"))
+    }
+
+    pub async fn loaded_resource(&self, url: &str) -> Result<String, String> {
+        self.devtools("Page.enable", json!({})).await?;
+        let tree = self.devtools("Page.getFrameTree", json!({})).await?;
+        let frame = &tree["frameTree"]["frame"]["id"];
+        let mut resource = self
+            .devtools(
+                "Page.getResourceContent",
+                json!({ "frameId": frame, "url": url }),
+            )
+            .await?;
+        match resource["content"].take() {
+            Value::String(content) if resource["base64Encoded"] == true => Ok(content),
+            _ => Err(format!("{url} is not held as binary data")),
+        }
+    }
+
+    pub fn release_resources(&self) {
+        let handler = CallDevToolsProtocolMethodCompletedHandler::create(Box::new(|_, _| Ok(())));
+        // SAFETY: as above.
+        let _ = unsafe {
+            self.core.CallDevToolsProtocolMethod(
+                &HSTRING::from("Page.disable"),
+                &HSTRING::from("{}"),
+                &handler,
+            )
+        };
     }
 
     pub fn apply(&self, frame: Frame, visible: bool) {

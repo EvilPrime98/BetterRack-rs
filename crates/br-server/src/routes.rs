@@ -145,19 +145,20 @@ pub async fn patch_comic_data(
 }
 
 pub async fn directories(State(s): State<AppState>) -> Result<Json<Value>, ApiError> {
-    let dirs = blocking(move || {
-        let settings = s.prefs.get_app_settings()?;
-        let roots: Vec<String> = Some(settings.download_dir)
-            .filter(|d| !d.is_empty())
-            .into_iter()
-            .chain(settings.output_dirs)
-            .collect();
-        Ok(directories_under_in(
-            s.archives.fs().as_ref(),
-            &roots,
-            &s.config.data_dir.to_string_lossy(),
-        ))
-    })
-    .await?;
+    let dirs = blocking(move || known_folders(&s)).await?;
     Ok(Json(json!({ "directories": dirs })))
+}
+
+pub(crate) fn known_folders(s: &AppState) -> br_core::Result<Vec<String>> {
+    let settings = s.prefs.get_app_settings()?;
+    let roots: Vec<String> = Some(settings.download_dir)
+        .filter(|d| !d.is_empty())
+        .into_iter()
+        .chain(settings.output_dirs)
+        .collect();
+    Ok(directories_under_in(
+        s.archives.fs().as_ref(),
+        &roots,
+        &s.config.data_dir.to_string_lossy(),
+    ))
 }

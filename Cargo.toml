@@ -22,6 +22,7 @@ br-core = { path = "crates/br-core" }
 br-server = { path = "crates/br-server" }
 br-wiki = { path = "crates/br-wiki" }
 axum = "0.8"
+base64 = "0.22"
 http = "1"
 tower = { version = "0.5", features = ["util"] }
 
