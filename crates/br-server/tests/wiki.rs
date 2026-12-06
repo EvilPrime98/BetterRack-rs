@@ -7,7 +7,7 @@ use axum::http::{Request, StatusCode};
 use axum::response::IntoResponse;
 use axum::routing::get;
 use br_core::config::Config;
-use br_core::uid::{resolve_windows, uid_from_path};
+use br_core::uid::{resolve_in, uid_from_path};
 use br_server::app;
 use br_server::state::AppState;
 use br_server::wiki::LiveWiki;
@@ -136,7 +136,7 @@ impl Harness {
 
     fn uid(&self, rel: &str) -> String {
         let cwd = self.lib.path().to_string_lossy().into_owned();
-        uid_from_path(&resolve_windows(
+        uid_from_path(&resolve_in(
             &self.lib.path().join(rel).to_string_lossy(),
             &cwd,
         ))
