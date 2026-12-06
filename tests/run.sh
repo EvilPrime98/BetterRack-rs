@@ -14,7 +14,7 @@ failed=()
 run_case() {
   local dir="$root/tests/cases/$1" data="$work/$1" envs=()
   mkdir -p "$data"
-  [ -f "$dir/env" ] && while IFS= read -r l; do [ -n "$l" ] && envs+=("$l"); done < "$dir/env"
+  [ -f "$dir/env" ] && while IFS= read -r l; do l="${l%$'\r'}"; [ -n "$l" ] && envs+=("$l"); done < "$dir/env"
   if [ ! -f "$dir/request" ]; then
     local err; err="$(env PORT=0 BR_DATA_DIR="$data" "${envs[@]}" "$bin" 2>&1 >/dev/null </dev/null)"
     printf 'exit %s\n%s\n' "$?" "$err"; return
