@@ -4,16 +4,25 @@
 //! originating card updates after the identify modal commits.
 
 use std::collections::HashMap;
+use std::time::{Duration, Instant};
 
 use gpui::Context;
 
 use crate::api::ApiClient;
 use crate::model::{LibraryEntry, MetaSource, WikiComic};
 use crate::runtime;
+use crate::ui::toast;
+
+const QUEUED_RETRY: Duration = Duration::from_secs(5);
+const PAUSED_RETRY: Duration = Duration::from_secs(30);
 
 #[derive(Clone, Debug)]
 pub enum Ident {
     Loading,
+    Waiting {
+        paused: bool,
+        retry_at: Option<Instant>,
+    },
     Resolved {
         comic: Option<WikiComic>,
         meta_source: Option<MetaSource>,
@@ -25,6 +34,7 @@ pub enum Ident {
 pub struct IdentifyStore {
     pub client: Option<ApiClient>,
     states: HashMap<String, Ident>,
+    told_paused: bool,
 }
 
 /// What a card should show for an entry: the lazily resolved state wins over the scan-time one.
@@ -43,6 +53,12 @@ impl IdentifyStore {
                 meta_source: item.meta_source,
                 identified: item.identified != Some(false),
                 loading: true,
+            },
+            Some(Ident::Waiting { paused, .. }) => CardInfo {
+                comic: None,
+                meta_source: None,
+                identified: item.identified != Some(false),
+                loading: !paused,
             },
             Some(Ident::Resolved {
                 comic,
@@ -65,20 +81,43 @@ impl IdentifyStore {
 
     /// Called from the virtualized list for rows that are on screen, so it is idempotent.
     pub fn ensure(&mut self, item: &LibraryEntry, cx: &mut Context<Self>) {
-        if item.did || item.identified.is_some() || self.states.contains_key(&item.uid) {
+        if item.did {
             return;
         }
+        let waiting = match self.states.get(&item.uid) {
+            Some(Ident::Waiting {
+                paused,
+                retry_at: Some(at),
+            }) if *at <= Instant::now() => Some(*paused),
+            Some(_) => return,
+            None if item.identified.is_some() => return,
+            None => None,
+        };
         let Some(client) = self.client.clone() else {
             return;
         };
         let uid = item.uid.clone();
-        self.states.insert(uid.clone(), Ident::Loading);
+        let state = match waiting {
+            Some(paused) => Ident::Waiting {
+                paused,
+                retry_at: None,
+            },
+            None => Ident::Loading,
+        };
+        self.states.insert(uid.clone(), state);
         cx.spawn(async move |this, cx| {
             let id = uid.clone();
             let resolved = runtime::run(async move { client.identify_lazy(&id).await }).await;
             this.update(cx, |s, cx| {
+                if matches!(s.states.get(&uid), Some(Ident::Resolved { .. })) {
+                    return;
+                }
                 // A failed lookup is not retried until the library is reloaded but the card stops spinning.
                 let state = match resolved {
+                    Ok(r) if r.queued || r.paused => {
+                        s.wait(&uid, r.paused, cx);
+                        return;
+                    }
                     Ok(r) => Ident::Resolved {
                         comic: r.comic,
                         meta_source: r.meta_source,
@@ -94,6 +133,30 @@ impl IdentifyStore {
                 cx.notify();
             })
             .ok();
+        })
+        .detach();
+    }
+
+    pub fn wait(&mut self, uid: &str, paused: bool, cx: &mut Context<Self>) {
+        if paused && !self.told_paused {
+            toast::error(
+                cx,
+                "Metron identification is paused. Check your API key in Settings.",
+            );
+        }
+        self.told_paused = paused;
+        let delay = if paused { PAUSED_RETRY } else { QUEUED_RETRY };
+        self.states.insert(
+            uid.to_string(),
+            Ident::Waiting {
+                paused,
+                retry_at: Some(Instant::now() + delay),
+            },
+        );
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(delay).await;
+            this.update(cx, |_, cx| cx.notify()).ok();
         })
         .detach();
     }
@@ -134,6 +197,7 @@ impl IdentifyStore {
     /// Forget everything (library refreshed/identified in bulk) so cards re-resolve.
     pub fn clear(&mut self, cx: &mut Context<Self>) {
         self.states.clear();
+        self.told_paused = false;
         cx.notify();
     }
 }

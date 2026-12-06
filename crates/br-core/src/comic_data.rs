@@ -151,6 +151,14 @@ impl ComicDataStore {
         Ok(())
     }
 
+    pub fn forget_not_found(&self) -> Result<()> {
+        self.db.conn().execute(
+            "UPDATE comic_data SET identified = NULL WHERE identified = 0",
+            [],
+        )?;
+        Ok(())
+    }
+
     /// Clear identification everywhere (progress and ratings stay).
     pub fn reset_identification(&self) -> Result<()> {
         self.db.conn().execute(

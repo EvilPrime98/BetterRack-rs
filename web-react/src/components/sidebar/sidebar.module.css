@@ -593,3 +593,42 @@
     font-size: 13px;
     text-align: center;
 }
+
+.sideBar {
+    box-sizing: border-box;
+    padding-left: var(--safe-left);
+    padding-bottom: var(--safe-bottom);
+}
+
+@media (max-width: 800px), (pointer: coarse) and (max-height: 500px) {
+    .sideBar {
+        overflow-y: auto;
+        overscroll-behavior: contain;
+    }
+
+    .list {
+        flex: 1 0 auto;
+        overflow: visible;
+    }
+}
+
+@media (pointer: coarse) {
+    .topBar .button {
+        width: var(--touch-target);
+        height: var(--touch-target);
+    }
+
+    .topBar .toggleButton,
+    .item,
+    .groupHeaderToggle,
+    .searchBox,
+    .refreshButton,
+    .section .groupByDropdown button {
+        min-height: var(--touch-target);
+    }
+
+    .groupHeaderAction {
+        min-width: var(--touch-target);
+        min-height: var(--touch-target);
+    }
+}

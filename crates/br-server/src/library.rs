@@ -1,17 +1,26 @@
 //! `/api/library*`: Every failure is a
 //! 500 `{ error: true, message }` with the controller's own wording (identify and re-identify pass
-//! the model's message through, a rejected move is a 400).
+//! the model's message through, a rejected move and a device folder without write access are 400s).
 
+use crate::error::ApiError;
+use crate::routes::known_folders;
 use crate::state::AppState;
 use axum::Json;
 use axum::body::Bytes;
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
+use br_core::download::{in_flight, sanitize_filename};
 use br_core::jobs::{JobRequest, JobState};
 use br_core::library::{LibraryEntry, parse_page_option};
+use br_core::metron::Pending;
+use br_core::pack::dedupe_where;
+use br_core::settings::IdentifySource;
 use br_core::{CoreError, Result as CoreResult};
 use serde_json::{Map, Value, json};
+use std::fs::File;
+use std::io::Write as _;
+use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 const IDENTIFY_LIBRARY_RESOURCE: &str = "identify-library";
@@ -213,6 +222,59 @@ pub async fn refresh(State(s): State<AppState>, Query(params): Params) -> Respon
     }
 }
 
+pub async fn upload_file(
+    State(s): State<AppState>,
+    Query(params): Params,
+    body: Bytes,
+) -> Result<Json<Value>, ApiError> {
+    let param = |key| query(&params, key).unwrap_or_default().to_string();
+    let (folder, name) = (param("folder"), sanitize_filename(&param("name")));
+    if name.starts_with('.') || br_core::archive::extension(&name) != "cbz" {
+        return Err(ApiError::bad_request("A .cbz file name is required."));
+    }
+    if !body.starts_with(b"PK\x03\x04") {
+        return Err(ApiError::bad_request("The file is not a .cbz archive."));
+    }
+    tokio::task::spawn_blocking(move || {
+        if !known_folders(&s)?.contains(&folder) {
+            return Err(ApiError::bad_request("Unknown folder."));
+        }
+        if folder.starts_with(br_core::tree_fs::PREFIX) {
+            return Err(ApiError::bad_request(
+                "Uploading to a device folder is not supported.",
+            ));
+        }
+        let saved = save_new(std::path::Path::new(&folder), &name, &body)
+            .map_err(|e| ApiError::unprocessable(format!("The file could not be saved: {e}")))?;
+        if let Err(e) = s.rescan_library() {
+            tracing::error!(err = %e, "failed to scan after an upload");
+        }
+        Ok(Json(json!({
+            "name": saved.file_name().map(|n| n.to_string_lossy()),
+            "inLibrary": s.library.contains(&saved),
+        })))
+    })
+    .await
+    .map_err(|e| ApiError::Internal(e.to_string()))?
+}
+
+fn save_new(folder: &std::path::Path, name: &str, data: &[u8]) -> std::io::Result<PathBuf> {
+    let target = dedupe_where(&folder.join(name), |p| p.exists() || in_flight(p).exists());
+    let part = in_flight(&target);
+    let mut file = File::create_new(&part)?;
+    let written = file
+        .write_all(data)
+        .and_then(|()| file.sync_all())
+        .and_then(|()| {
+            drop(file);
+            std::fs::rename(&part, &target)
+        });
+    if written.is_err() {
+        let _ = std::fs::remove_file(&part);
+    }
+    written.map(|()| target)
+}
+
 /// Shared tail of the mutating endpoints: run `work`, answer `success` or the 500 `failure`.
 async fn mutate(
     s: AppState,
@@ -230,6 +292,7 @@ async fn mutate(
     match result {
         Some(Ok(())) => ok(success),
         Some(Err(CoreError::Move(message))) => fail(StatusCode::BAD_REQUEST, &message),
+        Some(Err(e @ CoreError::DeviceFolder(_))) => fail(StatusCode::BAD_REQUEST, &e.to_string()),
         Some(Err(e)) => {
             tracing::error!(err = %e, "failed to {label}");
             server_error(failure)
@@ -324,25 +387,68 @@ pub async fn unidentify_file(State(s): State<AppState>, body: Bytes) -> Response
     .await
 }
 
+fn pick(s: &AppState, fields: &Map<String, Value>) -> CoreResult<Response> {
+    let source = match fields.get("source").filter(|v| !v.is_null()) {
+        None => Some(IdentifySource::Wiki),
+        Some(v) => v.as_str().and_then(IdentifySource::parse),
+    };
+    let Some(source) = source else {
+        return Ok(fail(
+            StatusCode::BAD_REQUEST,
+            "Unknown identification source.",
+        ));
+    };
+    let uid = str_field(fields, "fileUid");
+    let missing = |what: &str| {
+        fail(
+            StatusCode::BAD_REQUEST,
+            &format!("A file uid and {what} are required."),
+        )
+    };
+    let comic = match source {
+        IdentifySource::Wiki => {
+            if uid.is_empty() || !truthy(fields.get("comic")) {
+                return Ok(missing("comic"));
+            }
+            fields.get("comic").cloned().unwrap_or(Value::Null)
+        }
+        IdentifySource::Comicinfo => match s.library.comic_info_comic(uid)? {
+            Some(comic) => comic,
+            None => {
+                return Ok(fail(
+                    StatusCode::BAD_REQUEST,
+                    "This file has no ComicInfo.xml.",
+                ));
+            }
+        },
+        IdentifySource::Metron => {
+            let Some(id) = fields.get("id").and_then(Value::as_u64) else {
+                return Ok(missing("id"));
+            };
+            match s.metron.comic(id) {
+                Ok(comic) => comic,
+                Err(e) => return Ok(crate::metron::manual_error(s, e).into_response()),
+            }
+        }
+    };
+    s.library.commit_identify(uid, comic.clone(), source)?;
+    let mut body = json!({ "error": false, "message": "File identified successfully." });
+    if source != IdentifySource::Wiki {
+        body["comic"] = comic;
+        body["metaSource"] = source.as_str().into();
+    }
+    Ok(reply(StatusCode::OK, body))
+}
+
 pub async fn commit_identify(State(s): State<AppState>, body: Bytes) -> Response {
     const MESSAGE: &str = "There was an issue identifying the file. Please, try again later.";
-    let result = model_now(s, move |s| -> CoreResult<Option<()>> {
+    let result = model_now(s, move |s| {
         let fields = body_object(&body).ok_or_else(|| CoreError::Invalid("invalid body".into()))?;
-        if !truthy(fields.get("fileUid")) || !truthy(fields.get("comic")) {
-            return Ok(None);
-        }
-        let uid = fields.get("fileUid").and_then(Value::as_str).unwrap_or("");
-        s.library
-            .commit_identify(uid, fields.get("comic").cloned().unwrap_or(Value::Null))?;
-        Ok(Some(()))
+        pick(s, &fields)
     })
     .await;
     match result {
-        Some(Ok(Some(()))) => ok("File identified successfully."),
-        Some(Ok(None)) => fail(
-            StatusCode::BAD_REQUEST,
-            "A file uid and comic are required.",
-        ),
+        Some(Ok(response)) => response,
         Some(Err(e)) => {
             tracing::error!(err = %e, "failed to identify file");
             server_error(MESSAGE)
@@ -351,9 +457,25 @@ pub async fn commit_identify(State(s): State<AppState>, body: Bytes) -> Response
     }
 }
 
-/// `{ identified, comic, metaSource }` with the `undefined` ones left out.
-fn identification(entry: &LibraryEntry) -> Value {
+pub async fn comic_info(State(s): State<AppState>, Path(uid): Path<String>) -> Response {
+    match model(s, move |s| s.library.comic_info_comic(&uid)).await {
+        Some(Ok(comic)) => reply(StatusCode::OK, json!({ "comic": comic })),
+        Some(Err(e)) => server_error(&e.to_string()),
+        None => server_error("Internal Server Error"),
+    }
+}
+
+/// `{ identified, comic, metaSource }` with the `undefined` ones left out, plus `queued` or
+/// `paused` while Metron has not answered yet.
+fn identification(entry: &LibraryEntry, pending: Option<Pending>) -> Value {
     let mut m = Map::new();
+    if let Some(pending) = pending.filter(|_| entry.identified.is_none()) {
+        let key = match pending {
+            Pending::Queued => "queued",
+            Pending::Paused => "paused",
+        };
+        m.insert(key.into(), true.into());
+    }
     if let Some(v) = entry.identified {
         m.insert("identified".into(), v.into());
     }
@@ -368,15 +490,17 @@ fn identification(entry: &LibraryEntry) -> Value {
 
 async fn identify_with(s: AppState, uid: String, reset: bool, fallback: &'static str) -> Response {
     let result = model(s, move |s| {
-        if reset {
+        let entry = if reset {
             s.library.reidentify_file(&uid)
         } else {
             s.library.identify(&uid)
-        }
+        };
+        entry.map(|entry| (entry, s.library.pending(&uid)))
     })
     .await;
     match result {
-        Some(Ok(entry)) => reply(StatusCode::OK, identification(&entry)),
+        Some(Ok((entry, pending))) => reply(StatusCode::OK, identification(&entry, pending)),
+        Some(Err(e @ CoreError::Metron(_))) => fail(StatusCode::CONFLICT, &e.to_string()),
         Some(Err(e)) => {
             tracing::error!(err = %e, "{fallback}");
             server_error(&e.to_string())
@@ -433,7 +557,7 @@ fn job_reply(status: StatusCode, job: &br_core::jobs::Job) -> Response {
 
 /// `runIdentifyLibrary`: identify every file on a blocking thread, mirroring progress into the job.
 fn run_identify_library(s: AppState, job_id: String) {
-    tokio::task::spawn_blocking(move || {
+    std::thread::spawn(move || {
         let set = |state: JobState, progress: Option<Value>| {
             if let Err(e) = s.jobs.update(&job_id, state, progress) {
                 tracing::error!(err = %e, "failed to update identify job");

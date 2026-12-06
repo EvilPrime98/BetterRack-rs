@@ -990,12 +990,12 @@
     "json": {
       "apiUrl": "",
       "downloadDir": "",
+      "identifySource": "wiki",
       "outputDirs": [
         "C:\\br-test-lib"
       ],
       "rescanOnStartup": true,
-      "rotatingFetch": false,
-      "wikiSearch": false
+      "rotatingFetch": false
     },
     "status": 200
   },

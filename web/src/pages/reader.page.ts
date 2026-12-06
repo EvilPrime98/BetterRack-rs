@@ -575,6 +575,7 @@ export function ReaderPage({ uid }: { uid: string }) {
                         goToPage,
                         goBack,
                         onRefresh: refreshComic,
+                        onZoomReset: zoomReset,
                     }),
 
                     ReaderPageProgressBar({

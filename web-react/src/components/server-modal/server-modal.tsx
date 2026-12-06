@@ -6,6 +6,8 @@ import { useServerModalStore, getStoredServerUrl } from '@/stores/serverModal.st
 import {
     isAndroidPlatform,
     isRemoteModeEnabled,
+    isOnDeviceServer,
+    isTauriPlatform,
     getStoredApiKey,
 } from '@/services/server-config.service';
 import { useModalDialog } from '@/hooks/useModalDialog';
@@ -14,17 +16,21 @@ export function ServerModal() {
     const isVisible = useServerModalStore((s) => s.isVisible);
     const isMandatory = useServerModalStore((s) => s.isMandatory);
     const error = useServerModalStore((s) => s.error);
+    const isChecking = useServerModalStore((s) => s.isChecking);
 
     const [text, setText] = useState('');
     const [remoteMode, setRemoteMode] = useState(false);
     const [apiKey, setApiKey] = useState('');
     const inputRef = useRef<HTMLInputElement>(null);
 
-    const showRemoteModeOption = !isAndroidPlatform();
+    const showRemoteModeOption = !isAndroidPlatform() && !isTauriPlatform();
 
     const showApiKeyField = !showRemoteModeOption || remoteMode;
 
-    const buildRemoteOpts = () => ({ enabled: showRemoteModeOption && remoteMode, apiKey });
+    const buildRemoteOpts = () => ({
+        enabled: isTauriPlatform() || (showRemoteModeOption && remoteMode),
+        apiKey,
+    });
 
     const cancel = () => useServerModalStore.getState().closeServerModal();
     const submit = () => useServerModalStore.getState().submitServer(text, buildRemoteOpts());
@@ -48,7 +54,7 @@ export function ServerModal() {
         const current = getStoredServerUrl();
         setText(current);
         setRemoteMode(isRemoteModeEnabled());
-        setApiKey(getStoredApiKey());
+        setApiKey(isOnDeviceServer() ? '' : getStoredApiKey());
         inputRef.current?.focus();
     }, [isVisible]);
 
@@ -110,7 +116,11 @@ export function ServerModal() {
                     {!isMandatory && (
                         <BRButton text="Cancel" variant="secondary" onClick={cancel} />
                     )}
-                    <BRButton text="Connect" variant="classic" onClick={submit} />
+                    <BRButton
+                        text={isChecking ? 'Connecting…' : 'Connect'}
+                        variant="classic"
+                        onClick={submit}
+                    />
                 </div>
             </div>
         </dialog>

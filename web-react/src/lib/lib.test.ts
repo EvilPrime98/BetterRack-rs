@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { filterByWriter, writerFromSearch, writerHref } from './writer-filter';
 import { createShortcutRegistry } from './shortcuts';
-import { applyMove, readerMoveFor } from './reader-keys';
+import { applyMove, readerMoveFor, tapZone } from './reader-keys';
 import { installLeaveGuard } from './leave-guard';
 import { countActiveJobs, createDownloadTracker } from './active-downloads';
 import { getTopLevelDirs, visibleDirectories } from './directory-picker';
@@ -10,6 +10,7 @@ import type { IStoreBookmark } from '../store.types';
 import { bookmarksInFolder, folderDir, mergeBookmarks, onlyNewComic, postKey } from './bookmarks';
 import { keywordFromTitle, matches } from './pull-list';
 import { dayStart, parseDay, rangeLabel, weekStart } from './week';
+import { getWindowRange } from './page-window';
 
 const item = (uid: string, writers: string[], did = false) =>
     ({ uid, did, name: uid, comic: { credits: { writers } } }) as unknown as ILibraryResponseItem;
@@ -193,12 +194,20 @@ describe('store bookmarks', () => {
             entry('a', false, 'Alpha 1'),
             entry('c', false, 'Charlie 1'),
         ];
-        const merged = mergeBookmarks(items, [bm('late', 'Zulu 9'), bm('mid', 'Bravo 2')], 'Alphabetically');
+        const merged = mergeBookmarks(
+            items,
+            [bm('late', 'Zulu 9'), bm('mid', 'Bravo 2')],
+            'Alphabetically',
+        );
         expect(keys(merged)).toEqual(['f', 'a', 'mid', 'c', 'late']);
     });
 
     it('puts bookmarks last when sorted by release date', () => {
-        const merged = mergeBookmarks([entry('a', false, 'Alpha')], [bm('b', 'Aaa')], 'Release Date');
+        const merged = mergeBookmarks(
+            [entry('a', false, 'Alpha')],
+            [bm('b', 'Aaa')],
+            'Release Date',
+        );
         expect(keys(merged)).toEqual(['a', 'b']);
     });
 
@@ -250,6 +259,26 @@ describe('pull list', () => {
     });
 });
 
+describe('page window', () => {
+    it('is empty without pages', () => {
+        expect(getWindowRange(0, 1)).toBeNull();
+    });
+
+    it('covers a one-page comic', () => {
+        expect(getWindowRange(1, 1)).toEqual({ targetInd: 1, start: 1, end: 1 });
+    });
+
+    it('surrounds the saved page and reaches both ends', () => {
+        expect(getWindowRange(8, 1)).toEqual({ targetInd: 1, start: 1, end: 3 });
+        expect(getWindowRange(8, 5)).toEqual({ targetInd: 5, start: 3, end: 7 });
+        expect(getWindowRange(8, 8)).toEqual({ targetInd: 8, start: 6, end: 8 });
+    });
+
+    it('clamps a saved page past the end', () => {
+        expect(getWindowRange(8, 20)).toEqual({ targetInd: 8, start: 6, end: 8 });
+    });
+});
+
 describe('week', () => {
     const day = (s: string) => parseDay(s) as number;
 
@@ -273,5 +302,14 @@ describe('week', () => {
     it('labels a week range', () => {
         expect(rangeLabel(day('2026-11-11'))).toBe('Nov 11 – Nov 17');
         expect(rangeLabel(day('2024-12-31'))).toBe('Dec 31 – Jan 6');
+    });
+});
+
+describe('tap zones', () => {
+    it('splits the page into thirds', () => {
+        expect([0, 99, 100, 150, 200, 201].map((x) => tapZone(x, 300))).toEqual([
+            -1, -1, 0, 0, 0, 1,
+        ]);
+        expect(tapZone(10, 0)).toBe(0);
     });
 });

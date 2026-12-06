@@ -116,3 +116,25 @@
     padding: 40px 0;
     text-align: center;
 }
+
+@media (max-width: 480px) {
+    .page {
+        padding: 0 12px var(--safe-bottom);
+    }
+
+    .comicContainer {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 12px 8px;
+    }
+
+    .comicContainer.detailLayout {
+        gap: 10px;
+    }
+}
+
+@media (pointer: coarse) {
+    .backButton {
+        width: var(--touch-control);
+        height: var(--touch-control);
+    }
+}

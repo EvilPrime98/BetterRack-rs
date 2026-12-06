@@ -6,9 +6,11 @@
 # Layout (must match `platform::server_process::seven_zip_exe`):
 #   better-rack-rus(.exe)                 the app, backend (br-core/br-server) linked in
 #   bin/7z(.exe) [+ 7z.dll]               bundled 7-Zip (SEVEN_ZIP_PATH)
+#   ubol/                                 Windows: uBlock Origin Lite (packaging/ubol.pin)
 #   LICENSE, NOTICE.txt
 #
-# Needs: cargo. 7-Zip is the one external input: point
+# Needs: cargo, and on Windows what packaging/fetch-ubol.sh needs, which downloads the ad blocker.
+# 7-Zip is the one input to provide: point
 # SEVEN_ZIP_DIR at a folder holding the per-platform builds (`win32/`, `linux-x64/`), by default
 # `$BETTERRACK_SERVER_ROOT/vendor/7zip` of a BetterRack checkout.
 set -euo pipefail
@@ -35,6 +37,11 @@ cp "$HERE/target/release/better-rack-rus$EXE" "$OUT/"
 echo "==> 7-Zip"
 cp "$SEVEN_ZIP_DIR/$SEVEN/"* "$OUT/bin/"
 chmod +x "$OUT/bin/7zz" 2>/dev/null || true
+
+if [ "$PLATFORM" = win32 ]; then
+  echo "==> uBlock Origin Lite"
+  bash "$HERE/packaging/fetch-ubol.sh" "$OUT/ubol"
+fi
 
 if [ -f "$HERE/web-react/dist/index.html" ]; then
   echo "==> web client"

@@ -1,4 +1,4 @@
-//! Settings page. A local draft of `{apiUrl, downloadDir, wikiSearch,
+//! Settings page. A local draft of `{apiUrl, downloadDir, identifySource,
 //! rescanOnStartup}` is saved with `PUT /api/settings`; library folders add/remove through their own
 //! endpoints and rescan afterwards. The draft resets whenever the stored settings change.
 //!
@@ -12,7 +12,8 @@ use gpui::{
     prelude::FluentBuilder as _, px, rgb,
 };
 
-use crate::model::SettingsUpdate;
+use crate::api::{ApiClient, ApiResult};
+use crate::model::{IdentifySource, MetronStatus, SettingsUpdate};
 use crate::platform::server_config;
 use crate::state::Stores;
 use crate::ui::components::button::{ButtonVariant, button};
@@ -24,9 +25,15 @@ use crate::ui::icons::{Icon, icon};
 use crate::ui::modals;
 use crate::ui::{theme, toast};
 
-const WIKI_SEARCH_TIP: &str = "Comics are always identified from ComicInfo.xml. When enabled, comics without it are looked up on the wiki.";
+const STRETCH_PAGES_HINT: &str = "In horizontal reading modes, slightly stretch pages that nearly match the screen, hiding the side strips.";
+const SOURCE_HINT: &str = "Only the chosen source is used. Comics already identified keep their metadata until you re-identify them.";
+const SOURCES: [(IdentifySource, &str); 3] = [
+    (IdentifySource::Wiki, "Wiki"),
+    (IdentifySource::Metron, "Metron"),
+    (IdentifySource::Comicinfo, "ComicInfo.xml"),
+];
 
-const ROTATING_FETCH_TIP: &str = "Send every download through the rotating fetch (changing identity per attempt). When off, only PixelDrain hosts use it.";
+const ROTATING_FETCH_HINT: &str = "Send every download through the rotating fetch (changing identity per attempt). When off, only PixelDrain hosts use it.";
 
 /// Popup shown while hovering an option.
 pub(crate) struct HoverTip(pub(crate) SharedString);
@@ -52,7 +59,10 @@ pub struct SettingsPage {
     api_url: Entity<TextInput>,
     download_dir: Entity<TextInput>,
     folder_path: Entity<TextInput>,
-    wiki_search: bool,
+    metron_key: Entity<TextInput>,
+    metron: MetronStatus,
+    saving_key: bool,
+    identify_source: IdentifySource,
     rescan_on_startup: bool,
     rotating_fetch: bool,
     settings_error: String,
@@ -71,7 +81,13 @@ impl SettingsPage {
         let download_dir = cx
             .new(|cx| TextInput::new("/path/to/downloads", cx).with_value(s.download_dir.clone()));
         let folder_path = cx.new(|cx| TextInput::new("Folder path", cx));
+        let metron_key = cx.new(|cx| TextInput::new("Metron API key", cx));
         let subs = vec![
+            cx.subscribe(&metron_key, |this, _, ev: &TextInputEvent, cx| {
+                if matches!(ev, TextInputEvent::Submit) {
+                    this.save_metron_key(cx);
+                }
+            }),
             cx.observe(&stores.settings, |this, _, cx| this.reset_draft(cx)),
             // Enter in the folder field adds it.
             cx.subscribe(&folder_path, |this, _, ev: &TextInputEvent, cx| {
@@ -82,19 +98,86 @@ impl SettingsPage {
             cx.subscribe(&api_url, |_, _, _: &TextInputEvent, cx| cx.notify()),
             cx.subscribe(&download_dir, |_, _, _: &TextInputEvent, cx| cx.notify()),
         ];
-        Self {
+        let mut page = Self {
             stores,
             api_url,
             download_dir,
             folder_path,
-            wiki_search: s.wiki_search,
+            metron_key,
+            metron: MetronStatus::default(),
+            saving_key: false,
+            identify_source: s.identify_source,
             rescan_on_startup: s.rescan_on_startup,
             rotating_fetch: s.rotating_fetch,
             settings_error: String::new(),
             folder_error: String::new(),
             picker_open: false,
             _subs: subs,
+        };
+        page.refresh_metron(cx);
+        page
+    }
+
+    fn refresh_metron(&mut self, cx: &mut Context<Self>) {
+        self.metron_call(cx, |c| async move { c.metron_status().await }, |_, _| {});
+    }
+
+    fn metron_call<F, Fut>(
+        &mut self,
+        cx: &mut Context<Self>,
+        call: F,
+        then: impl FnOnce(&mut Self, &mut Context<Self>) + 'static,
+    ) where
+        F: FnOnce(ApiClient) -> Fut + Send + 'static,
+        Fut: std::future::Future<Output = ApiResult<MetronStatus>> + Send + 'static,
+    {
+        let Some(client) = self.stores.settings.read(cx).client.clone() else {
+            return;
+        };
+        cx.spawn(async move |this, cx| {
+            let result = crate::runtime::run(call(client)).await;
+            this.update(cx, |this, cx| {
+                this.saving_key = false;
+                match result {
+                    Ok(status) => {
+                        this.metron = status;
+                        then(this, cx);
+                    }
+                    Err(e) => toast::error(cx, e.to_string()),
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn save_metron_key(&mut self, cx: &mut Context<Self>) {
+        let key = self.metron_key.read(cx).value().trim().to_string();
+        if key.is_empty() || self.saving_key {
+            return;
         }
+        self.saving_key = true;
+        cx.notify();
+        self.metron_call(
+            cx,
+            move |c| async move { c.set_metron_key(&key).await },
+            |this, cx| {
+                this.metron_key.update(cx, |i, cx| i.set_value("", cx));
+                this.stores
+                    .library
+                    .update(cx, |l, cx| l.identification_changed(cx));
+                toast::success(cx, "Metron API key saved");
+            },
+        );
+    }
+
+    fn remove_metron_key(&mut self, cx: &mut Context<Self>) {
+        self.metron_call(
+            cx,
+            |c| async move { c.remove_metron_key().await },
+            |_, cx| toast::success(cx, "Metron API key removed"),
+        );
     }
 
     fn reset_draft(&mut self, cx: &mut Context<Self>) {
@@ -103,7 +186,7 @@ impl SettingsPage {
             .update(cx, |i, cx| i.set_value(s.api_url.clone(), cx));
         self.download_dir
             .update(cx, |i, cx| i.set_value(s.download_dir.clone(), cx));
-        self.wiki_search = s.wiki_search;
+        self.identify_source = s.identify_source;
         self.rescan_on_startup = s.rescan_on_startup;
         self.rotating_fetch = s.rotating_fetch;
         cx.notify();
@@ -114,10 +197,12 @@ impl SettingsPage {
         let update = SettingsUpdate {
             api_url: Some(self.api_url.read(cx).value().to_string()),
             download_dir: Some(self.download_dir.read(cx).value().to_string()),
-            wiki_search: Some(self.wiki_search),
+            identify_source: Some(self.identify_source),
             rescan_on_startup: Some(self.rescan_on_startup),
             rotating_fetch: Some(self.rotating_fetch),
         };
+        let source_changed =
+            self.identify_source != self.stores.settings.read(cx).settings.identify_source;
         let task = self
             .stores
             .settings
@@ -126,7 +211,15 @@ impl SettingsPage {
             let result = task.await;
             this.update(cx, |this, cx| {
                 match &result {
-                    Ok(()) => toast::success(cx, "Settings saved"),
+                    Ok(()) => {
+                        if source_changed {
+                            this.stores
+                                .library
+                                .update(cx, |l, cx| l.identification_changed(cx));
+                            this.refresh_metron(cx);
+                        }
+                        toast::success(cx, "Settings saved");
+                    }
                     Err(e) => {
                         let msg = if e.is_empty() {
                             "Something went wrong.".to_string()
@@ -247,7 +340,7 @@ impl SettingsPage {
         .detach();
     }
 
-    fn section(title: &'static str) -> gpui::Div {
+    fn section(title: &'static str, description: &'static str) -> gpui::Div {
         div()
             .flex()
             .flex_col()
@@ -259,11 +352,43 @@ impl SettingsPage {
             .bg(gpui::rgba(0xffffff0b))
             .child(
                 div()
-                    .text_size(px(15.0))
-                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .text_color(theme::text())
-                    .child(title),
+                    .flex()
+                    .flex_col()
+                    .gap(px(4.0))
+                    .child(
+                        div()
+                            .text_size(px(15.0))
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .text_color(theme::text())
+                            .child(title),
+                    )
+                    .child(Self::hint(description)),
             )
+    }
+
+    fn hint(text: &'static str) -> gpui::Div {
+        div()
+            .text_size(px(12.0))
+            .text_color(rgb(0x9a9a9a))
+            .child(text)
+    }
+
+    fn option(check: impl IntoElement, hint: &'static str) -> gpui::Div {
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(4.0))
+            .child(div().flex().child(check))
+            .child(Self::hint(hint).pl(px(24.0)))
+    }
+
+    fn is_dirty(&self, cx: &Context<Self>) -> bool {
+        let s = &self.stores.settings.read(cx).settings;
+        self.api_url.read(cx).value().to_string() != s.api_url
+            || self.download_dir.read(cx).value().to_string() != s.download_dir
+            || self.identify_source != s.identify_source
+            || self.rescan_on_startup != s.rescan_on_startup
+            || self.rotating_fetch != s.rotating_fetch
     }
 
     fn label(text: &'static str) -> impl IntoElement {
@@ -301,7 +426,7 @@ impl Render for SettingsPage {
 
         let remote = server_config::current().remote;
         let native_picker = server_config::has_native_folder_picker();
-        let server = Self::section("Server")
+        let server = Self::section("Server", "The server this app talks to.")
             .child(div().text_size(px(13.0)).text_color(rgb(0xb8b8b8)).child(
                 server_url.map(SharedString::from).unwrap_or_else(|| "No server configured".into()),
             ))
@@ -345,7 +470,7 @@ impl Render for SettingsPage {
                     }),
             );
 
-        let downloads = Self::section("Downloads")
+        let downloads = Self::section("Downloads", "Where and how comics are downloaded.")
             .child(Self::label("Download folder"))
             .child(
                 div()
@@ -365,22 +490,48 @@ impl Render for SettingsPage {
                         ))
                     }),
             )
-            .child(
-                div()
-                    .id("rotating-fetch-tip")
-                    .self_start()
-                    .tooltip(|_, cx| cx.new(|_| HoverTip(ROTATING_FETCH_TIP.into())).into())
-                    .child(checkbox(
-                        "rotating-fetch",
-                        "Rotate identity",
-                        self.rotating_fetch,
-                        cx.listener_toggle(|this, on| this.rotating_fetch = on),
-                    )),
-            );
+            .child(Self::option(
+                checkbox(
+                    "rotating-fetch",
+                    "Rotate identity",
+                    self.rotating_fetch,
+                    cx.listener_toggle(|this, on, _| this.rotating_fetch = on),
+                ),
+                ROTATING_FETCH_HINT,
+            ));
 
-        let store = Self::section("Store configuration")
+        let store = Self::section("Store configuration", "The API the store reads from.")
             .child(Self::label("API URL"))
             .child(div().flex().child(Self::field(&self.api_url)));
+
+        let (local_tabs, stretch_pages) = {
+            let p = &self.stores.prefs.read(cx).prefs;
+            (p.local_tabs, p.stretch_pages)
+        };
+        let reading = Self::section("Reading", "Changes apply immediately.")
+            .child(checkbox(
+                "local-tabs",
+                "Open local files in tabs",
+                local_tabs,
+                cx.listener_toggle(|this, on, cx| {
+                    this.stores
+                        .prefs
+                        .update(cx, |p, cx| p.update(cx, |p| p.local_tabs = on));
+                }),
+            ))
+            .child(Self::option(
+                checkbox(
+                    "stretch-pages",
+                    "Stretch pages to fill the screen",
+                    stretch_pages,
+                    cx.listener_toggle(|this, on, cx| {
+                        this.stores
+                            .prefs
+                            .update(cx, |p, cx| p.update(cx, |p| p.stretch_pages = on));
+                    }),
+                ),
+                STRETCH_PAGES_HINT,
+            ));
 
         let folder_rows: Vec<gpui::AnyElement> = if output_dirs.is_empty() {
             vec![
@@ -431,57 +582,127 @@ impl Render for SettingsPage {
                 .collect()
         };
 
-        let folders = Self::section("Library folders")
-            .children(folder_rows)
+        let folders = Self::section(
+            "Library folders",
+            "Folders are added and removed right away.",
+        )
+        .children(folder_rows)
+        .child(
+            div()
+                .flex()
+                .gap(px(8.0))
+                .child(Self::field(&self.folder_path))
+                .when(native_picker, |s| {
+                    s.child(button(
+                        "browse-library",
+                        "Browse…",
+                        ButtonVariant::Secondary,
+                        cx.listener(|this, _, _, cx| {
+                            this.browse(cx, |this, path, cx| this.add_folder(path, cx))
+                        }),
+                    ))
+                })
+                .child(button(
+                    "add-library",
+                    "Add Folder",
+                    ButtonVariant::Secondary,
+                    cx.listener(|this, _, _, cx| this.add_folder_from_field(cx)),
+                )),
+        )
+        .child(
+            div()
+                .text_size(px(12.0))
+                .text_color(theme::error())
+                .child(self.folder_error.clone()),
+        )
+        .child(checkbox(
+            "rescan",
+            "Re-scan on start up",
+            self.rescan_on_startup,
+            cx.listener_toggle(|this, on, _| this.rescan_on_startup = on),
+        ));
+
+        let saved_source = self.stores.settings.read(cx).settings.identify_source;
+        let sources = div()
+            .id("identify-source")
+            .self_start()
+            .flex()
+            .gap(px(8.0))
+            .children(SOURCES.map(|(source, label)| {
+                let active = source == self.identify_source;
+                let locked = source == IdentifySource::Metron
+                    && !self.metron.key_set
+                    && saved_source != IdentifySource::Metron;
+                button(
+                    label,
+                    label,
+                    if active {
+                        ButtonVariant::Classic
+                    } else {
+                        ButtonVariant::Secondary
+                    },
+                    cx.listener(move |this, _, _, cx| {
+                        if !locked {
+                            this.identify_source = source;
+                            cx.notify();
+                        }
+                    }),
+                )
+                .when(locked, |s| s.opacity(0.4).cursor_default())
+            }));
+
+        let key_note: SharedString = match &self.metron.paused {
+            _ if self.saving_key => "Checking the key…".into(),
+            Some(reason) => format!("Identification is paused. {reason}").into(),
+            None if self.metron.key_set => "A key is saved. Enter a new one to replace it.".into(),
+            None => "Add a key to be able to choose Metron.".into(),
+        };
+        let metron = div()
+            .flex()
+            .flex_col()
+            .gap(px(8.0))
+            .child(Self::label("Metron API key"))
             .child(
                 div()
                     .flex()
                     .gap(px(8.0))
-                    .child(Self::field(&self.folder_path))
-                    .when(native_picker, |s| {
-                        s.child(button(
-                            "browse-library",
-                            "Browse…",
-                            ButtonVariant::Secondary,
-                            cx.listener(|this, _, _, cx| {
-                                this.browse(cx, |this, path, cx| this.add_folder(path, cx))
-                            }),
-                        ))
-                    })
+                    .child(Self::field(&self.metron_key))
                     .child(button(
-                        "add-library",
-                        "Add Folder",
-                        ButtonVariant::Classic,
-                        cx.listener(|this, _, _, cx| this.add_folder_from_field(cx)),
-                    )),
+                        "save-metron-key",
+                        "Save key",
+                        ButtonVariant::Secondary,
+                        cx.listener(|this, _, _, cx| this.save_metron_key(cx)),
+                    ))
+                    .when(self.metron.key_set, |s| {
+                        s.child(button(
+                            "remove-metron-key",
+                            "Remove",
+                            ButtonVariant::Secondary,
+                            cx.listener(|this, _, _, cx| this.remove_metron_key(cx)),
+                        ))
+                    }),
             )
             .child(
                 div()
                     .text_size(px(12.0))
-                    .text_color(theme::error())
-                    .child(self.folder_error.clone()),
+                    .text_color(if self.metron.paused.is_some() {
+                        theme::error()
+                    } else {
+                        rgb(0x9a9a9a).into()
+                    })
+                    .child(key_note),
             );
 
-        let identification = Self::section("Identification")
+        let identification = Self::section("Identification", "Where comic metadata comes from.")
             .child(
                 div()
                     .flex()
                     .flex_col()
                     .gap(px(10.0))
-                    .child(
-                        div()
-                            .id("wiki-search-tip")
-                            .self_start()
-                            .tooltip(|_, cx| {
-                                cx.new(|_| HoverTip(WIKI_SEARCH_TIP.into())).into()
-                            })
-                            .child(checkbox(
-                                "wiki-search",
-                                "Search the wiki for metadata",
-                                self.wiki_search,
-                                cx.listener_toggle(|this, on| this.wiki_search = on),
-                            )),
-                    )
+                    .child(Self::label("Identify comics with"))
+                    .child(sources)
+                    .child(Self::hint(SOURCE_HINT))
+                    .child(metron)
                     .child(div().flex().child(button(
                         "reidentify-all",
                         "Re-identify all",
@@ -503,14 +724,9 @@ impl Render for SettingsPage {
                             );
                         }),
                     ))),
-            )
-            .child(checkbox(
-                "rescan",
-                "Re-scan on start up",
-                self.rescan_on_startup,
-                cx.listener_toggle(|this, on| this.rescan_on_startup = on),
-            ));
+            );
 
+        let unsaved = self.settings_error.is_empty() && self.is_dirty(cx);
         let header = div()
             .flex()
             .flex_none()
@@ -539,6 +755,20 @@ impl Render for SettingsPage {
                             .text_color(theme::error())
                             .child(self.settings_error.clone()),
                     )
+                    .when(unsaved, |s| {
+                        s.child(
+                            div()
+                                .px(px(12.0))
+                                .py(px(5.0))
+                                .rounded_full()
+                                .border_1()
+                                .border_color(gpui::rgba(0x34c3d159))
+                                .bg(gpui::rgba(0x34c3d11f))
+                                .text_size(px(12.0))
+                                .text_color(theme::accent())
+                                .child("Unsaved changes"),
+                        )
+                    })
                     .child(button(
                         "save",
                         "Save",
@@ -565,30 +795,17 @@ impl Render for SettingsPage {
                     .child(
                         div()
                             .flex()
-                            .flex_wrap()
+                            .flex_col()
                             .gap(px(16.0))
-                            .items_start()
-                            .child(
-                                div()
-                                    .flex()
-                                    .flex_col()
-                                    .gap(px(16.0))
-                                    .flex_1()
-                                    .min_w(px(340.0))
-                                    .child(server)
-                                    .child(downloads)
-                                    .child(store),
-                            )
-                            .child(
-                                div()
-                                    .flex()
-                                    .flex_col()
-                                    .gap(px(16.0))
-                                    .flex_1()
-                                    .min_w(px(340.0))
-                                    .child(folders)
-                                    .child(identification),
-                            ),
+                            .w_full()
+                            .max_w(px(920.0))
+                            .mx_auto()
+                            .child(folders)
+                            .child(identification)
+                            .child(reading)
+                            .child(downloads)
+                            .child(store)
+                            .child(server),
                     ),
             )
     }
@@ -598,19 +815,19 @@ impl Render for SettingsPage {
 trait ListenerToggle {
     fn listener_toggle(
         &self,
-        f: impl Fn(&mut SettingsPage, bool) + 'static,
+        f: impl Fn(&mut SettingsPage, bool, &mut Context<SettingsPage>) + 'static,
     ) -> impl Fn(bool, &mut Window, &mut gpui::App) + 'static;
 }
 
 impl ListenerToggle for Context<'_, SettingsPage> {
     fn listener_toggle(
         &self,
-        f: impl Fn(&mut SettingsPage, bool) + 'static,
+        f: impl Fn(&mut SettingsPage, bool, &mut Context<SettingsPage>) + 'static,
     ) -> impl Fn(bool, &mut Window, &mut gpui::App) + 'static {
         let this = self.entity();
         move |on, _, cx| {
             this.update(cx, |page, cx| {
-                f(page, on);
+                f(page, on, cx);
                 cx.notify();
             })
         }

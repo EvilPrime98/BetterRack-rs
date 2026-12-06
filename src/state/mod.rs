@@ -7,11 +7,13 @@ pub mod downloads;
 pub mod epoch;
 pub mod identify;
 pub mod library;
+pub mod local_progress;
 pub mod prefs;
 pub mod pull_list;
 pub mod reader_images;
 pub mod store;
 pub mod thumbnails;
+pub mod web_bookmarks;
 pub mod week;
 
 use gpui::{App, AppContext as _, Entity, Global};

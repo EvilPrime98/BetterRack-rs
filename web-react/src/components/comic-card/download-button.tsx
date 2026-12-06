@@ -17,9 +17,8 @@ export function DownloadComicButton({ uid, name }: { uid: string; name: string }
                 if (savedPath) toast.success(`Saved to ${savedPath}`);
             })
             .catch((e) => {
-                toast.error(
-                    e instanceof Error ? e.message : 'There was an error downloading the comic.',
-                );
+                const message = e instanceof Error ? e.message : typeof e === 'string' ? e : '';
+                toast.error(message || 'There was an error downloading the comic.');
             })
             .finally(() => setIsDownloading(false));
     };

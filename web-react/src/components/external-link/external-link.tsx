@@ -1,6 +1,8 @@
 import type { AnchorHTMLAttributes, MouseEvent } from 'react';
 import { Browser } from '@capacitor/browser';
-import { isAndroidPlatform } from '@/services/server-config.service';
+import { invoke } from '@tauri-apps/api/core';
+import { toast } from '@/services/toast.service';
+import { isAndroidPlatform, isTauriPlatform } from '@/services/server-config.service';
 
 export function ExternalLink({
     href,
@@ -9,9 +11,13 @@ export function ExternalLink({
 }: AnchorHTMLAttributes<HTMLAnchorElement> & { href: string }) {
     function handleClick(e: MouseEvent<HTMLAnchorElement>) {
         onClick?.(e);
-        if (e.defaultPrevented || !isAndroidPlatform()) return;
+        if (e.defaultPrevented || !(isAndroidPlatform() || isTauriPlatform())) return;
         e.preventDefault();
-        void Browser.open({ url: href });
+        if (isTauriPlatform()) {
+            invoke('open_url', { url: href }).catch((error) => toast.error(String(error)));
+        } else {
+            void Browser.open({ url: href });
+        }
     }
 
     return (

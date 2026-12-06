@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { RefObject } from 'react';
 import { useUserPrefStore } from '../stores/userPref.store';
+import { tapZone } from '../lib/reader-keys';
 
 const MIN_ZOOM = 0.5;
 const MAX_ZOOM = 3;
@@ -9,7 +10,9 @@ const PAGE_BASE_WIDTH = 900;
 const ZOOM_PERSIST_MS = 300;
 
 const maxZoomFor = (viewerWidth: number) =>
-    Math.max(1, Math.floor(Math.min(MAX_ZOOM, viewerWidth / PAGE_BASE_WIDTH) * 100) / 100);
+    window.matchMedia('(pointer: coarse)').matches
+        ? MAX_ZOOM
+        : Math.max(1, Math.floor(Math.min(MAX_ZOOM, viewerWidth / PAGE_BASE_WIDTH) * 100) / 100);
 
 const clampZoom = (value: number, maxZoom: number) =>
     Math.min(maxZoom, Math.max(MIN_ZOOM, +value.toFixed(2)));
@@ -30,10 +33,12 @@ export function useReaderZoom(
         const $scroller = pageRef.current;
         const $activePage =
             $scroller?.dataset.mode === 'horizontal' && $scroller.clientWidth > 0
-                ? ($viewer.children[Math.round($scroller.scrollLeft / $scroller.clientWidth)] as
-                      HTMLElement | undefined)
+                ? ($viewer.children[
+                      Math.round(Math.abs($scroller.scrollLeft) / $scroller.clientWidth)
+                  ] as HTMLElement | undefined)
                 : undefined;
         const $target = $activePage ?? $scroller;
+        const sign = $scroller?.dataset.rtl === undefined ? 1 : -1;
         const oldHeight = $target?.scrollHeight ?? 0;
         const oldWidth = $target?.scrollWidth ?? 0;
         const fractionY =
@@ -41,16 +46,15 @@ export function useReaderZoom(
                 ? ($target.scrollTop + $target.clientHeight / 2) / oldHeight
                 : null;
         const fractionX =
-            $activePage && oldWidth > 0
-                ? ($activePage.scrollLeft + $activePage.clientWidth / 2) / oldWidth
+            $target && oldWidth > 0
+                ? (sign * $target.scrollLeft + $target.clientWidth / 2) / oldWidth
                 : null;
         $viewer.style.setProperty('--reader-zoom', String(zoomRef.current));
         if ($target && fractionY !== null) {
             $target.scrollTop = fractionY * $target.scrollHeight - $target.clientHeight / 2;
         }
-        if ($activePage && fractionX !== null) {
-            $activePage.scrollLeft =
-                fractionX * $activePage.scrollWidth - $activePage.clientWidth / 2;
+        if ($target && fractionX !== null && $target.scrollWidth > $target.clientWidth) {
+            $target.scrollLeft = sign * (fractionX * $target.scrollWidth - $target.clientWidth / 2);
         }
     }, [viewerRef, pageRef]);
 
@@ -202,7 +206,11 @@ export function useReaderZoom(
         const onPointerUp = (e: PointerEvent) => {
             const tracked = pointers.delete(e.pointerId);
             settle();
-            if (tracked && e.pointerType === 'touch' && !usedTwoPointers) {
+            const turnsPage =
+                useUserPrefStore.getState().getPref('tapToTurn') &&
+                $page.dataset.mode === 'horizontal' &&
+                tapZone(e.clientX, window.innerWidth) !== 0;
+            if (tracked && e.pointerType === 'touch' && !usedTwoPointers && !turnsPage) {
                 const now = Date.now();
                 const quick = now - lastTapTime < 300;
                 const close = Math.hypot(e.clientX - lastTapX, e.clientY - lastTapY) < 24;
@@ -237,5 +245,5 @@ export function useReaderZoom(
         };
     }, [pageRef, clamp, applyZoom, schedulePersistZoom]);
 
-    return { onWheel };
+    return { onWheel, zoomReset };
 }

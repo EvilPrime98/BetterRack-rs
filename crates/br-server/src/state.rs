@@ -1,5 +1,6 @@
 use crate::bookmarks::Bookmarks;
 use crate::downloaded::Downloaded;
+use crate::metron::Metron;
 use crate::pull_list::PullList;
 use br_core::archive::Archives;
 use br_core::comic_data::ComicDataStore;
@@ -29,6 +30,7 @@ pub struct AppState {
     pub store: Arc<StoreApi>,
     pub downloads: Arc<DownloadService>,
     pub wiki: Arc<dyn WikiLookup>,
+    pub metron: Arc<Metron>,
     pub bookmarks: Arc<Bookmarks>,
     pub pull_list: Arc<PullList>,
     pub downloaded: Arc<Downloaded>,
@@ -44,6 +46,9 @@ pub struct NetOptions {
     pub rotating: Option<(u32, u64, u64)>,
     /// `(host with port, scheme)` standing in for pixeldrain.com.
     pub pixeldrain: Option<(String, String)>,
+    /// Archive reader with a platform `LibraryFs` (Android SAF). `None` reads real paths.
+    pub archives: Option<Arc<Archives>>,
+    pub metron_base_url: Option<String>,
 }
 
 impl Default for NetOptions {
@@ -53,6 +58,8 @@ impl Default for NetOptions {
             download_retry: RetryOpts::default(),
             rotating: None,
             pixeldrain: None,
+            archives: None,
+            metron_base_url: None,
         }
     }
 }
@@ -76,15 +83,20 @@ impl AppState {
         let prefs = Arc::new(Preferences::open(&config.preferences_db())?);
         let comic_data = Arc::new(ComicDataStore::open(&config.comic_data_db())?);
         let jobs = JobStore::open(&config.jobs_db())?;
-        let archives = Arc::new(Archives::new(config.seven_zip_path.clone()));
+        let archives = net
+            .archives
+            .clone()
+            .unwrap_or_else(|| Arc::new(Archives::new(config.seven_zip_path.clone())));
         let cwd = config.data_dir.to_string_lossy().into_owned();
+        let metron = Arc::new(Metron::new(prefs.clone(), net.metron_base_url.clone()));
         let library = Library::new(
             prefs.clone(),
             comic_data.clone(),
             archives.clone(),
             wiki.clone(),
             cwd.clone(),
-        );
+        )
+        .with_metron(metron.clone());
         let thumbnails = Thumbnails::new(config.data_dir.join(CACHE_DIR_NAME), archives.clone());
 
         let client = reqwest::Client::new();
@@ -113,10 +125,12 @@ impl AppState {
                 net.download_retry,
                 &pd_hostname,
             )
-            .with_prefs(prefs.clone()),
+            .with_prefs(prefs.clone())
+            .with_staging(archives.fs().clone(), config.data_dir.join("staging")),
         );
         let jobs = Arc::new(jobs);
         let library = Arc::new(library);
+        br_core::metron::spawn_worker(&library);
         let downloaded = Arc::new(Downloaded::open(&config.data_dir));
         let downloads = Arc::new(
             DownloadService::new(
@@ -144,6 +158,7 @@ impl AppState {
             store,
             downloads,
             wiki,
+            metron,
             bookmarks,
             pull_list,
             downloaded,

@@ -5,6 +5,8 @@ pub enum CoreError {
     /// A rejected move (`MoveError`): the HTTP layer answers 400 with this message.
     #[error("{0}")]
     Move(String),
+    #[error("{0}")]
+    DeviceFolder(String),
     #[error("database error: {0}")]
     Db(#[from] rusqlite::Error),
     #[error("io error: {0}")]
@@ -14,6 +16,8 @@ pub enum CoreError {
     /// A wiki request failed (network, bad status, unreadable response).
     #[error("wiki error: {0}")]
     Wiki(String),
+    #[error("{0}")]
+    Metron(String),
 }
 
 pub type Result<T> = std::result::Result<T, CoreError>;

@@ -5,6 +5,8 @@ import { ArrowLeftIcon } from '../../icons/arrow-left.icon';
 import { BookmarkIcon } from '../../icons/bookmark.icon';
 import { RefreshIcon } from '../../icons/refresh-icon';
 import type { IBookmark } from '../../library.types';
+import type { TReadingMode } from '../../stores/userPref.store';
+import { BRDropdown } from '../br-dropdown/br-dropdown';
 
 export function ReaderPageHeader({
     title,
@@ -12,18 +14,24 @@ export function ReaderPageHeader({
     totalPages,
     bookmarks,
     isRefreshing,
+    readingMode,
+    onReadingModeChange,
     goToPage,
     goBack,
     onRefresh,
+    onZoomReset,
 }: {
     title: string;
     currentPage: number;
     totalPages: number;
     bookmarks: IBookmark[];
     isRefreshing: boolean;
+    readingMode: TReadingMode;
+    onReadingModeChange: (mode: TReadingMode) => void;
     goToPage: (page: number) => void;
     goBack: () => void;
     onRefresh: () => void;
+    onZoomReset: () => void;
 }) {
     const [menuOpen, setMenuOpen] = useState(false);
     const menuRef = useRef<HTMLDivElement>(null);
@@ -58,7 +66,12 @@ export function ReaderPageHeader({
 
     return (
         <header className={styles.toolbar}>
-            <button type="button" className={styles.toolButton} onClick={goBack}>
+            <button
+                type="button"
+                className={styles.toolButton}
+                aria-label="Library"
+                onClick={goBack}
+            >
                 <ArrowLeftIcon size={16} />
                 <span>Library</span>
             </button>
@@ -68,6 +81,7 @@ export function ReaderPageHeader({
                     <button
                         type="button"
                         className={styles.toolButton}
+                        aria-label="Bookmarks"
                         aria-expanded={menuOpen}
                         onClick={() => setMenuOpen((open) => !open)}
                     >
@@ -99,6 +113,20 @@ export function ReaderPageHeader({
                 {title}
             </h1>
 
+            <BRDropdown<TReadingMode>
+                className={styles.readingMode}
+                fit
+                alignRight
+                aria-label="Reading mode"
+                value={readingMode}
+                options={[
+                    { value: 'vertical', label: 'Vertical' },
+                    { value: 'horizontal', label: 'Horizontal' },
+                    { value: 'horizontal-rtl', label: 'Right to left' },
+                ]}
+                onChange={onReadingModeChange}
+            />
+
             <span className={styles.counter}>
                 <input
                     key={currentPage}
@@ -115,6 +143,16 @@ export function ReaderPageHeader({
                 />
                 {`/ ${totalPages}`}
             </span>
+
+            <button
+                type="button"
+                className={styles.toolButton}
+                aria-label="Reset zoom"
+                title="Reset zoom (Ctrl+0)"
+                onClick={onZoomReset}
+            >
+                100%
+            </button>
 
             <button
                 type="button"
