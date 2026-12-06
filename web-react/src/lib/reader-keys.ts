@@ -33,3 +33,9 @@ export function applyMove(
     else next = offset + (move.unit === 'viewport' ? viewport * move.amount : move.amount);
     return Math.min(max, Math.max(0, next));
 }
+
+export function tapZone(x: number, width: number): -1 | 0 | 1 {
+    if (width <= 0) return 0;
+    if (x < width / 3) return -1;
+    return x > (width * 2) / 3 ? 1 : 0;
+}

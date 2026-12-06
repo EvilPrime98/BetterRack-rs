@@ -1,6 +1,6 @@
 .pageHeader {
     display: flex;
-    flex-direction: column;
+    align-items: center;
     gap: 10px;
     padding: 14px 20px 18px;
     margin: 0 -20px 6px;
@@ -11,26 +11,15 @@
     background-color: var(--bg-app);
 }
 
-.filtersRow {
+.heading {
     display: flex;
-    flex-direction: row;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: space-between;
-    row-gap: 10px;
-}
-
-.left,
-.right {
-    display: flex;
-    flex-direction: row;
-    flex-wrap: wrap;
-    align-items: center;
+    flex: 1;
+    align-items: baseline;
     gap: 10px;
+    min-width: 0;
 }
 
 .title {
-    max-width: 260px;
     margin: 0;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -41,54 +30,41 @@
     color: #fff;
 }
 
-@media (max-width: 900px) {
-    .filtersRow {
-        flex-wrap: nowrap;
-        gap: 8px;
-    }
+.counter {
+    white-space: nowrap;
+}
 
-    .left {
-        flex: 1 1 auto;
-        flex-wrap: nowrap;
-        min-width: 0;
-        gap: 8px;
-    }
-
-    .right {
-        flex: 0 0 auto;
-        flex-wrap: nowrap;
-        gap: 8px;
-    }
-
+.backButton {
+    min-width: 20px;
 }
 
 @media (max-width: 720px) {
     .pageHeader {
         padding: 10px 16px 12px;
     }
-
-    .filtersRow {
-        flex-wrap: wrap;
-        row-gap: 8px;
-    }
-
-    .left {
-        flex-basis: 100%;
-    }
-
-
-    .counter {
-        flex: 0 0 auto;
-        margin-left: auto;
-        white-space: nowrap;
-    }
-
-    .right {
-        flex: 1 1 100%;
-    }
-
 }
 
-.backButton {
-    min-width: 20px;
+@media (max-width: 600px) {
+    .pageHeader {
+        gap: 8px;
+        padding-block: 8px 10px;
+    }
+
+    .heading {
+        flex-direction: column;
+        align-items: stretch;
+        gap: 2px;
+    }
+
+    .backButton {
+        min-width: var(--touch-control);
+        padding: 0;
+    }
+}
+
+@media (max-width: 480px) {
+    .pageHeader {
+        margin-inline: -12px;
+        padding-inline: 12px;
+    }
 }

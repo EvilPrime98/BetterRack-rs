@@ -11,11 +11,27 @@ import { CrButton } from '../cr-button/cr-button';
 import { useLibraryStore } from '@/stores/library.store';
 import { useConfirmModalStore } from '@/stores/confirmModal.store';
 import { useModalDialog } from '@/hooks/useModalDialog';
+import { useSettingsStore } from '@/stores/settings.store';
+import { fetchMetronComics } from '@/services/metron.service';
+import type { TIdentifySource } from '@/settings.types';
+import { ComicInfoPreview } from './comic-info-preview';
 
 const DEBOUNCING_DELAY = 500;
+const METRON_DEBOUNCING_DELAY = 900;
+
+const SOURCE_TABS: { value: TIdentifySource; label: string }[] = [
+    { value: 'wiki', label: 'Wiki' },
+    { value: 'metron', label: 'Metron' },
+    { value: 'comicinfo', label: 'ComicInfo' },
+];
 
 export function ComicIdentifier() {
     const isVisible = useComicIdentStore((s) => s.isVisible);
+    const itemUid = useComicIdentStore((s) => s.itemUid);
+    const defaultSource = useSettingsStore((s) => s.settings.identifySource);
+
+    const [tab, setTab] = useState<TIdentifySource>(defaultSource);
+    const [error, setError] = useState('');
 
     const [search, setSearch] = useState('');
     const [suggestions, setSuggestions] = useState<WikiComic[]>([]);
@@ -24,6 +40,19 @@ export function ComicIdentifier() {
     const inputRef = useRef<HTMLInputElement>(null);
 
     const close = () => useComicIdentStore.getState().setIsVisible(false);
+
+    const selectTab = (next: TIdentifySource) => {
+        if (next === tab) return;
+        setTab(next);
+        setSuggestions([]);
+        setError('');
+    };
+
+    const [wasVisible, setWasVisible] = useState(isVisible);
+    if (isVisible !== wasVisible) {
+        setWasVisible(isVisible);
+        if (isVisible) selectTab(defaultSource);
+    }
 
     const onUnidentify = async () => {
         const confirmed = await useConfirmModalStore.getState().confirmDialog({
@@ -39,7 +68,8 @@ export function ComicIdentifier() {
     };
 
     useEffect(() => {
-        if (!search.trim()) {
+        setError('');
+        if (!search.trim() || tab === 'comicinfo') {
             setSuggestions([]);
             setIsSearching(false);
             return;
@@ -47,19 +77,31 @@ export function ComicIdentifier() {
 
         let cancelled = false;
 
-        const timeoutId = setTimeout(async () => {
-            setIsSearching(true);
-            const comics = await fetchComics(search, 120);
-            if (cancelled) return;
-            setSuggestions(comics);
-            setIsSearching(false);
-        }, DEBOUNCING_DELAY);
+        const timeoutId = setTimeout(
+            async () => {
+                setIsSearching(true);
+                try {
+                    const comics =
+                        tab === 'metron'
+                            ? await fetchMetronComics(search)
+                            : await fetchComics(search, 120);
+                    if (cancelled) return;
+                    setSuggestions(comics);
+                } catch (e) {
+                    if (cancelled) return;
+                    setSuggestions([]);
+                    setError(e instanceof Error ? e.message : 'The search failed.');
+                }
+                setIsSearching(false);
+            },
+            tab === 'metron' ? METRON_DEBOUNCING_DELAY : DEBOUNCING_DELAY,
+        );
 
         return () => {
             cancelled = true;
             clearTimeout(timeoutId);
         };
-    }, [search]);
+    }, [search, tab]);
 
     useEffect(() => {
         inputRef.current?.focus();
@@ -87,6 +129,7 @@ export function ComicIdentifier() {
                         placeholder="Search a comic.."
                         aria-label="Search a comic"
                         value={search}
+                        disabled={tab === 'comicinfo'}
                         onChange={(e) => setSearch(e.currentTarget.value)}
                     />
 
@@ -108,13 +151,39 @@ export function ComicIdentifier() {
                     </button>
                 </div>
 
-                <section className={styles.suggestions}>
-                    {suggestions.length > 0 ? (
-                        suggestions.map((s) => <SuggestionCard key={s.pageId} comic={s} />)
-                    ) : (
-                        <IdentifierDefaultContent search={search} isSearching={isSearching} />
-                    )}
-                </section>
+                <div className={styles.tabs} role="tablist" aria-label="Identification source">
+                    {SOURCE_TABS.map(({ value, label }) => (
+                        <button
+                            key={value}
+                            type="button"
+                            role="tab"
+                            aria-selected={tab === value}
+                            className={styles.tab}
+                            onClick={() => selectTab(value)}
+                        >
+                            {label}
+                        </button>
+                    ))}
+                </div>
+
+                {tab === 'comicinfo' ? (
+                    isVisible && <ComicInfoPreview uid={itemUid} />
+                ) : (
+                    <section className={styles.suggestions}>
+                        {suggestions.length > 0 ? (
+                            suggestions.map((s) => (
+                                <SuggestionCard key={s.pageId} comic={s} source={tab} />
+                            ))
+                        ) : (
+                            <IdentifierDefaultContent
+                                search={search}
+                                isSearching={isSearching}
+                                site={tab === 'metron' ? 'Metron' : 'the wiki'}
+                                error={error}
+                            />
+                        )}
+                    </section>
+                )}
             </div>
         </dialog>
     );

@@ -1,5 +1,7 @@
 //! Routing. GPUI has no router: an `enum Route` plus a back/forward stack.
 
+use std::path::PathBuf;
+
 /// App pages.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Route {
@@ -13,6 +15,10 @@ pub enum Route {
     Reader {
         uid: String,
     },
+    /// A comic archive outside the library, read in place.
+    LocalReader {
+        path: PathBuf,
+    },
     Settings,
     Store,
     StoreDownloads,
@@ -24,6 +30,7 @@ pub enum Route {
     /// `/new`: recently added.
     Recent,
     Reading,
+    Browser,
 }
 
 impl Route {
@@ -41,7 +48,7 @@ impl Route {
                 search: Some(_), ..
             } => "Search",
             Self::Library { .. } => "Library",
-            Self::Reader { .. } => "Reader",
+            Self::Reader { .. } | Self::LocalReader { .. } => "Reader",
             Self::Settings => "Settings",
             Self::Store => "Store",
             Self::StoreDownloads => "Downloads",
@@ -49,12 +56,13 @@ impl Route {
             Self::Filtered { .. } => "Filtered",
             Self::Recent => "Recently added",
             Self::Reading => "Reading",
+            Self::Browser => "Browser",
         }
     }
 
     /// Reader (and the app loader) are full-bleed: no Header/SideBar `Layout`.
     pub fn uses_layout(&self) -> bool {
-        !matches!(self, Self::Reader { .. })
+        !matches!(self, Self::Reader { .. } | Self::LocalReader { .. })
     }
 }
 
@@ -130,6 +138,9 @@ pub struct Navigate(pub Route);
 
 /// `history.back()` with fallback to `/`.
 pub struct GoBack;
+
+/// Emitted by the sidebar: ask `AppRoot` to show the "Open file…" dialog.
+pub struct OpenFile;
 
 #[cfg(test)]
 mod tests {

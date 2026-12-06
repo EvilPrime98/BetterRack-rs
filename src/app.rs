@@ -1,6 +1,8 @@
 //! Root entity: routing, server lifecycle, startup sequence, shell chrome and
 //! the global overlays (toasts, confirm dialog, app loader).
 
+use std::path::PathBuf;
+
 use gpui::{
     AnimationExt as _, AnyView, App, AppContext as _, Context, Entity, FocusHandle, Focusable,
     InteractiveElement, IntoElement, ParentElement, Render, Styled, Subscription, Window, actions,
@@ -8,16 +10,20 @@ use gpui::{
 };
 
 use crate::api::ApiClient;
+use crate::model::IdentifySource;
 use crate::platform::server_process::{self, Launch, ServerProcess};
-use crate::platform::{close_guard, logging, server_config, update_check};
-use crate::route::{GoBack, History, Navigate, Route, window_title};
+use crate::platform::{close_guard, logging, server_config, update_check, webview};
+use crate::route::{GoBack, History, Navigate, OpenFile, Route, window_title};
 use crate::runtime;
 use crate::state::Stores;
+use crate::state::reader_images::ReaderSource;
 use crate::ui::app_loader::app_loader;
 use crate::ui::components::button::{ButtonVariant, button};
+use crate::ui::components::tab_bar::{TabBar, TabEvent};
 use crate::ui::confirm::{self, ConfirmHost, ConfirmOptions};
 use crate::ui::modals::{self, ModalHost};
 use crate::ui::motion;
+use crate::ui::pages::browser::BrowserPage;
 use crate::ui::pages::downloads::DownloadsPage;
 use crate::ui::pages::library::LibraryPage;
 use crate::ui::pages::lists::{ListPage, Source};
@@ -30,12 +36,26 @@ use crate::ui::shell::sidebar::Sidebar;
 use crate::ui::theme;
 use crate::ui::toast::{self, ToastHost};
 
-actions!(betterrack, [Back, Forward, ToggleFullscreen, RequestClose]);
+actions!(
+    betterrack,
+    [
+        Back,
+        Forward,
+        ToggleFullscreen,
+        RequestClose,
+        OpenFileDialog,
+        CloseTab,
+        NextTab
+    ]
+);
 
 pub fn bind_keys(cx: &mut App) {
     cx.bind_keys([
         gpui::KeyBinding::new("alt-left", Back, None),
         gpui::KeyBinding::new("alt-right", Forward, None),
+        gpui::KeyBinding::new("secondary-o", OpenFileDialog, None),
+        gpui::KeyBinding::new("ctrl-w", CloseTab, None),
+        gpui::KeyBinding::new("ctrl-tab", NextTab, None),
         // F11 anywhere; macOS also uses ctrl-cmd-f.
         gpui::KeyBinding::new("f11", ToggleFullscreen, None),
         #[cfg(target_os = "macos")]
@@ -81,6 +101,7 @@ enum Page {
     Store(Entity<StorePage>),
     Downloads(Entity<DownloadsPage>),
     PullList(Entity<PullListPage>),
+    Browser(Entity<BrowserPage>),
     Placeholder,
 }
 
@@ -97,14 +118,19 @@ pub struct AppRoot {
     confirm: Entity<ConfirmHost>,
     modals: Entity<ModalHost>,
     page: Page,
+    browser: Option<Entity<BrowserPage>>,
     _page_subs: Vec<Subscription>,
     _subs: Vec<Subscription>,
     page_gen: u64,
-    /// Dev aid: `BETTERRACK_OPEN` (see [`dev_route`]) opens a page once startup finishes.
-    pending_route: Option<Route>,
+    /// Opened once startup finishes: the file given on the command line, or the dev aid
+    /// `BETTERRACK_OPEN` (see [`dev_route`]).
+    pending_routes: Vec<Route>,
     dev_identify_opened: Option<bool>,
     focus: FocusHandle,
     close: Close,
+    tabs: Vec<PathBuf>,
+    active_tab: usize,
+    tab_bar: Entity<TabBar>,
 }
 
 impl AppRoot {
@@ -126,9 +152,14 @@ impl AppRoot {
                 }
                 this.navigate(ev.0.clone(), window, cx)
             }),
+            cx.subscribe_in(&sidebar, window, |this, _, _: &OpenFile, window, cx| {
+                this.open_file_dialog(window, cx)
+            }),
             // The loader message follows the identify-all progress.
             cx.observe(&stores.library, |_, _, cx| cx.notify()),
             cx.observe(&stores.prefs, |_, _, cx| cx.notify()),
+            cx.observe(&modals, |_, _, cx| cx.notify()),
+            cx.observe(&confirm, |_, _, cx| cx.notify()),
         ];
 
         // Debounced progress writes must reach the server before the process exits.
@@ -137,6 +168,16 @@ impl AppRoot {
             let flush = comics.update(cx, |s, cx| s.flush_pending(cx));
             async move { flush.await }
         }));
+
+        let tab_bar = cx.new(|_| TabBar::default());
+        subs.push(cx.subscribe_in(
+            &tab_bar,
+            window,
+            |this, _, ev: &TabEvent, window, cx| match ev {
+                TabEvent::Open(i) => this.open_tab(*i, window, cx),
+                TabEvent::Close(i) => this.close_tab(*i, window, cx),
+            },
+        ));
 
         let mut this = Self {
             history: History::default(),
@@ -149,13 +190,17 @@ impl AppRoot {
             confirm,
             modals,
             page: Page::Placeholder,
+            browser: None,
             _page_subs: Vec::new(),
             _subs: subs,
             page_gen: 0,
-            pending_route: dev_route(),
+            pending_routes: cli_route().or_else(dev_route).into_iter().collect(),
             dev_identify_opened: None,
             focus,
             close: Close::Idle,
+            tabs: Vec::new(),
+            active_tab: 0,
+            tab_bar,
         };
         // Closing cancels running downloads: ask first (`on_window_should_close` is synchronous, so
         // the check runs in the background and the window closes itself once it is answered).
@@ -289,9 +334,11 @@ impl AppRoot {
             let settings = runtime::run(async move { client.settings().await });
             let (_, _, settings) = futures_util::future::join3(library, comics, settings).await;
 
+            let mut in_background = false;
             let rescan = match settings {
                 Ok(s) => {
                     let rescan = s.rescan_on_startup;
+                    in_background = s.identify_source == IdentifySource::Metron;
                     cx.update(|cx| {
                         stores.settings.update(cx, |st, cx| {
                             st.settings = s;
@@ -309,12 +356,15 @@ impl AppRoot {
 
             let has_library = cx.update(|cx| !stores.library.read(cx).groups.is_empty());
             if rescan && has_library {
-                // Long-running: the loader stays up and shows "Identifying library X/Y".
                 let identify =
                     cx.update(|cx| stores.library.update(cx, |s, cx| s.identify_library(cx)));
-                this.update(cx, |this, _| this.boot = Boot::Identifying)
-                    .ok();
-                identify.await;
+                if in_background {
+                    identify.detach();
+                } else {
+                    this.update(cx, |this, _| this.boot = Boot::Identifying)
+                        .ok();
+                    identify.await;
+                }
             }
 
             this.update(cx, |this, cx| {
@@ -350,10 +400,17 @@ impl AppRoot {
         };
         self.close = Close::Checking;
         let handle = window.window_handle();
+        let web_downloads = self
+            .browser
+            .as_ref()
+            .map_or(0, |b| b.read(cx).active_downloads());
         cx.spawn(async move |this, cx| {
-            let close = close_guard::confirm_close(client, cx).await;
-            this.update(cx, |this, _| {
+            let close = close_guard::confirm_close(client, web_downloads, cx).await;
+            this.update(cx, |this, cx| {
                 this.close = if close { Close::Confirmed } else { Close::Idle };
+                if let (true, Some(browser)) = (close, &this.browser) {
+                    browser.update(cx, |b, cx| b.cancel_downloads(cx));
+                }
             })
             .ok();
             if close {
@@ -371,6 +428,91 @@ impl AppRoot {
     pub fn navigate(&mut self, route: Route, window: &mut Window, cx: &mut Context<Self>) {
         self.history.push(route);
         self.route_changed(window, cx);
+    }
+
+    /// "Open file…": pick a comic archive and read it in place, without adding it to the library.
+    pub fn open_file_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.boot.loader_up() {
+            return;
+        }
+        let handle = window.window_handle();
+        cx.spawn(async move |this, cx| {
+            let picked = runtime::run(async {
+                rfd::AsyncFileDialog::new()
+                    .add_filter("Comic archives", &COMIC_FILE_EXTENSIONS)
+                    .pick_file()
+                    .await
+                    .map(|h| h.path().to_path_buf())
+            })
+            .await;
+            let Some(path) = picked else { return };
+            handle
+                .update(cx, |_, window, cx| {
+                    this.update(cx, |this, cx| {
+                        this.navigate(Route::LocalReader { path }, window, cx)
+                    })
+                    .ok();
+                })
+                .ok();
+        })
+        .detach();
+    }
+
+    fn tabs_enabled(&self, cx: &App) -> bool {
+        self.stores.prefs.read(cx).prefs.local_tabs
+    }
+
+    fn tabs_visible(&self, cx: &App) -> bool {
+        self.tabs_enabled(cx)
+            && !self.tabs.is_empty()
+            && matches!(self.history.current(), Route::LocalReader { .. })
+    }
+
+    fn open_tab(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(path) = self.tabs.get(index).cloned() {
+            self.navigate(Route::LocalReader { path }, window, cx);
+        }
+    }
+
+    fn close_tab(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if index >= self.tabs.len() {
+            return;
+        }
+        let was_active = index == self.active_tab;
+        self.tabs.remove(index);
+        if self.tabs.is_empty() {
+            self.active_tab = 0;
+            self.navigate(Route::home(), window, cx);
+        } else if was_active {
+            self.active_tab = index.min(self.tabs.len() - 1);
+            self.open_tab(self.active_tab, window, cx);
+        } else {
+            if index < self.active_tab {
+                self.active_tab -= 1;
+            }
+            self.tab_bar
+                .update(cx, |bar, cx| bar.set(&self.tabs, self.active_tab, cx));
+            cx.notify();
+        }
+    }
+
+    /// A file handed over by a second launch: open it like one picked inside the app and bring
+    /// the window forward. Queued until startup has finished.
+    pub fn open_forwarded(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        let route = Route::LocalReader { path };
+        if self.boot.loader_up() {
+            self.pending_routes.push(route);
+        } else {
+            self.navigate(route, window, cx);
+        }
+        window.activate_window();
+        cx.activate(true);
+    }
+
+    fn next_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.tabs_visible(cx) {
+            self.open_tab((self.active_tab + 1) % self.tabs.len(), window, cx);
+        }
     }
 
     pub fn go_back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -402,11 +544,33 @@ impl AppRoot {
                 .comics
                 .update(cx, |s, cx| s.flush_pending(cx).detach());
         }
+        if !self.tabs_enabled(cx) {
+            self.tabs.clear();
+        } else if let Route::LocalReader { path } = &route {
+            match self.tabs.iter().position(|p| p == path) {
+                Some(i) => self.active_tab = i,
+                None => {
+                    self.tabs.push(path.clone());
+                    self.active_tab = self.tabs.len() - 1;
+                }
+            }
+        }
+        self.tab_bar
+            .update(cx, |bar, cx| bar.set(&self.tabs, self.active_tab, cx));
         self._page_subs.clear();
         self.page_gen += 1;
         self.page = match route {
-            Route::Reader { uid } => {
-                let page = cx.new(|cx| ReaderPage::new(uid, self.stores.clone(), window, cx));
+            route @ (Route::Reader { .. } | Route::LocalReader { .. }) => {
+                let source = match route {
+                    Route::Reader { uid } => ReaderSource::Library { uid },
+                    Route::LocalReader { path } => ReaderSource::LocalFile { path },
+                    _ => unreachable!(),
+                };
+                let tab_bar = (self.tabs_enabled(cx)
+                    && matches!(source, ReaderSource::LocalFile { .. }))
+                .then(|| self.tab_bar.clone());
+                let page =
+                    cx.new(|cx| ReaderPage::new(source, tab_bar, self.stores.clone(), window, cx));
                 self._page_subs.push(cx.subscribe_in(
                     &page,
                     window,
@@ -464,6 +628,16 @@ impl AppRoot {
                 ));
                 Page::PullList(page)
             }
+            Route::Browser => match self.client.clone() {
+                Some(client) if webview::available() => {
+                    let stores = self.stores.clone();
+                    let page = self.browser.get_or_insert_with(|| {
+                        cx.new(|cx| BrowserPage::new(client, stores, window, cx))
+                    });
+                    Page::Browser(page.clone())
+                }
+                _ => Page::Placeholder,
+            },
         };
     }
 
@@ -615,7 +789,7 @@ impl Focusable for AppRoot {
 impl Render for AppRoot {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if !self.boot.loader_up() {
-            if let Some(route) = self.pending_route.take() {
+            for route in std::mem::take(&mut self.pending_routes) {
                 self.navigate(route, window, cx);
             }
             // Dev aid: `BETTERRACK_OPEN_IDENTIFY=<uid>:<query>` opens the identify modal and searches.
@@ -649,15 +823,42 @@ impl Render for AppRoot {
             Page::Store(page) if !failed => AnyView::from(page.clone()).into_any_element(),
             Page::Downloads(page) if !failed => AnyView::from(page.clone()).into_any_element(),
             Page::PullList(page) if !failed => AnyView::from(page.clone()).into_any_element(),
+            Page::Browser(page) if !failed => AnyView::from(page.clone()).into_any_element(),
             _ => self.placeholder(cx),
         };
+
+        let covered = self.boot.loader_up()
+            || (layout && sidebar_open && !sidebar_pinned)
+            || self.modals.read(cx).is_open()
+            || self.confirm.read(cx).is_open();
+        let web_shown = matches!(self.page, Page::Browser(_)) && !covered;
+        if let Some(browser) = &self.browser {
+            browser.update(cx, |b, cx| b.set_shown(web_shown, cx));
+        }
+        self.toasts.update(cx, |t, cx| t.set_docked(web_shown, cx));
 
         div()
             .id("app-root")
             .key_context("AppRoot")
             .track_focus(&self.focus)
+            .capture_any_mouse_down(cx.listener(|this, _, _, cx| {
+                if let Some(browser) = &this.browser {
+                    browser.update(cx, |b, cx| b.release_focus(cx));
+                }
+            }))
             .on_action(cx.listener(|this, _: &Back, window, cx| this.go_back(window, cx)))
             .on_action(cx.listener(|this, _: &Forward, window, cx| this.go_forward(window, cx)))
+            .on_action(
+                cx.listener(|this, _: &OpenFileDialog, window, cx| {
+                    this.open_file_dialog(window, cx)
+                }),
+            )
+            .on_action(cx.listener(|this, _: &CloseTab, window, cx| {
+                if this.tabs_visible(cx) {
+                    this.close_tab(this.active_tab, window, cx);
+                }
+            }))
+            .on_action(cx.listener(|this, _: &NextTab, window, cx| this.next_tab(window, cx)))
             .on_action(cx.listener(|_, _: &ToggleFullscreen, window, _| window.toggle_fullscreen()))
             // The Linux close button goes through here so it is guarded like the OS close.
             .on_action(cx.listener(|this, _: &RequestClose, window, cx| {
@@ -764,8 +965,27 @@ impl Render for AppRoot {
     }
 }
 
+/// Extensions the "Open file…" picker offers and the Browser page downloads: the library's comic
+/// formats plus plain zip/rar/7z.
+pub const COMIC_FILE_EXTENSIONS: [&str; 7] = ["cbz", "cbr", "cb7", "cbt", "zip", "rar", "7z"];
+
+/// The first command-line argument (also what the OS "Open with" action passes) is a comic file
+/// to read in place.
+pub fn cli_path() -> Option<PathBuf> {
+    let arg = std::env::args_os().nth(1)?;
+    if arg.to_string_lossy().starts_with('-') {
+        return None;
+    }
+    let path = PathBuf::from(arg);
+    Some(std::path::absolute(&path).unwrap_or(path))
+}
+
+fn cli_route() -> Option<Route> {
+    cli_path().map(|path| Route::LocalReader { path })
+}
+
 /// Dev aid. `BETTERRACK_OPEN_READER=<uid>`, or `BETTERRACK_OPEN=settings|store|downloads|recent|reading|
-/// search:<query>|writer:<name>|folder:<uid>`.
+/// browser|search:<query>|writer:<name>|folder:<uid>`.
 fn dev_route() -> Option<Route> {
     if let Ok(uid) = std::env::var("BETTERRACK_OPEN_READER") {
         return Some(Route::Reader { uid });
@@ -790,6 +1010,7 @@ fn dev_route() -> Option<Route> {
             "pull-list" => Route::PullList,
             "recent" => Route::Recent,
             "reading" => Route::Reading,
+            "browser" => Route::Browser,
             _ => return None,
         },
     })

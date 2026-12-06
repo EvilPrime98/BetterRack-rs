@@ -1,29 +1,33 @@
-//! Reader: continuous vertical scroll of page images, resume position, zoom, bookmarks, progress
-//! saving.
+//! Reader: page images as a continuous vertical scroll or one horizontal page at a time, resume
+//! position, zoom, bookmarks, progress saving.
 //!
 //! **Page numbering.** The server is 1-based with `totalPages = N`. Items use a
 //! clean 1..N model: item `i` is server page `i + 1`.
 //!
-//! The viewer is a GPUI variable-height `list`. Each page's height is `width * aspect`, where the
-//! aspect comes from the image header (`PageImages`) and defaults to [`DEFAULT_ASPECT`] until known.
+//! The vertical viewer is a GPUI variable-height `list`. Each page's height is `width * aspect`,
+//! where the aspect comes from the image header (`PageImages`) and defaults to [`DEFAULT_ASPECT`]
+//! until known. The list's scroll position also holds the current page in horizontal mode.
 
 use gpui::{
-    AnyElement, App, Context, DispatchPhase, EventEmitter, FocusHandle, Focusable,
+    AnyElement, App, Context, DispatchPhase, EventEmitter, FocusHandle, Focusable, HitboxBehavior,
     InteractiveElement, IntoElement, KeyDownEvent, ListAlignment, ListOffset, ListState, ObjectFit,
-    ParentElement, Render, ScrollDelta, ScrollHandle, ScrollWheelEvent, StatefulInteractiveElement,
-    Styled, StyledImage as _, Task, Window, WindowControlArea, canvas, div, img, list, prelude::*,
-    px, relative, rgb, rgba,
+    ParentElement, Point, Render, ScrollDelta, ScrollHandle, ScrollWheelEvent,
+    StatefulInteractiveElement, Styled, StyledImage as _, Task, Window, WindowControlArea, canvas,
+    div, img, list, point, prelude::*, px, relative, rgb, rgba,
 };
 
 use crate::api::ApiClient;
-use crate::model::{Bookmark, LibraryEntry};
+use crate::model::{Bookmark, LibraryEntry, ReadingMode};
 use crate::route::{GoBack, Navigate, Route};
 use crate::runtime;
 use crate::state::Stores;
-use crate::state::reader_images::{PageImages, PageImg};
+use crate::state::local_progress;
+use crate::state::reader_images::{LocalArchive, PageImages, PageImg, ReaderSource};
 use crate::ui::components::button::{ButtonVariant, button};
+use crate::ui::components::tab_bar::TabBar;
 use crate::ui::components::text_input::{TextInput, TextInputEvent};
 use crate::ui::icons::{Icon, icon};
+use crate::ui::pages::common::prefs_dropdown;
 use crate::ui::pages::settings::HoverTip;
 use crate::ui::shell::window_controls::window_controls;
 use crate::ui::theme;
@@ -40,6 +44,12 @@ const TOOLBAR_HEIGHT: f32 = 56.0;
 const WHEEL_LINE_PX: f32 = 24.0;
 /// Time constant of the scroll easing: ~63 % of the remaining distance is covered per `TAU`.
 const SCROLL_TAU: f32 = 0.08;
+/// Horizontal mode fits a page to the width when fitting its height makes it wider than the viewer
+/// by up to this factor.
+const MAX_SNAP_OVERFLOW: f32 = 1.2;
+const MIN_STRETCH_OVERFLOW: f32 = 0.95;
+/// Touchpad scroll events closer together than this are one swipe, which turns at most one page.
+const SWIPE_GAP: std::time::Duration = std::time::Duration::from_millis(200);
 
 /// `floor(min(3, viewerWidth / 900) * 100) / 100`, never below 1 (`useReaderZoom`).
 pub fn max_zoom(viewer_w: f32) -> f32 {
@@ -52,6 +62,27 @@ pub fn clamp_zoom(zoom: f32, viewer_w: f32) -> f32 {
 
 pub fn page_width(zoom: f32, viewer_w: f32) -> f32 {
     (BASE_WIDTH * zoom).min(viewer_w.max(1.0))
+}
+
+/// `(width, height)` of a horizontal-mode page: it fills the viewer's height unless that makes it
+/// slightly too wide, in which case it fills the width. With `stretch`, a slightly too narrow page
+/// is widened to the viewer.
+pub fn horizontal_page_size(
+    aspect: f32,
+    zoom: f32,
+    viewer_w: f32,
+    viewer_h: f32,
+    stretch: bool,
+) -> (f32, f32) {
+    let overflow = viewer_h / aspect / viewer_w.max(1.0);
+    let (w, h) = if overflow > 1.0 && overflow <= MAX_SNAP_OVERFLOW {
+        (viewer_w, viewer_w * aspect)
+    } else if stretch && (MIN_STRETCH_OVERFLOW..=1.0).contains(&overflow) {
+        (viewer_w, viewer_h)
+    } else {
+        (viewer_h / aspect, viewer_h)
+    };
+    (w * zoom, h * zoom)
 }
 
 /// Pages (1-based, inclusive) to warm around `saved`.
@@ -162,7 +193,8 @@ impl Scroll {
 }
 
 pub struct ReaderPage {
-    uid: String,
+    source: ReaderSource,
+    tab_bar: Option<gpui::Entity<TabBar>>,
     stores: Stores,
     images: gpui::Entity<PageImages>,
     load: Load,
@@ -177,18 +209,30 @@ pub struct ReaderPage {
     viewer_h: f32,
     last_page_w: f32,
     scroll: Scroll,
+    mode: ReadingMode,
+    /// Scroll position inside the horizontal-mode page.
+    page_scroll: ScrollHandle,
+    last_swipe: Option<std::time::Instant>,
     focus: FocusHandle,
     page_input: gpui::Entity<TextInput>,
     _task: Option<Task<()>>,
+    /// Pending debounced write of a local file's page; replacing it cancels the previous one.
+    _local_save: Option<Task<()>>,
 }
 
 impl EventEmitter<Navigate> for ReaderPage {}
 impl EventEmitter<GoBack> for ReaderPage {}
 
 impl ReaderPage {
-    pub fn new(uid: String, stores: Stores, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(
+        source: ReaderSource,
+        tab_bar: Option<gpui::Entity<TabBar>>,
+        stores: Stores,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let client = stores.comics.read(cx).client.clone();
-        let images = cx.new(|_| PageImages::new(uid.clone(), client));
+        let images = cx.new(|_| PageImages::new(source.clone(), client));
         cx.observe(&images, |this, images, cx| {
             // A page's real size is known: its list item must be measured again.
             let sized = images.update(cx, |s, _| s.take_newly_sized());
@@ -201,6 +245,7 @@ impl ReaderPage {
         })
         .detach();
         cx.observe(&stores.library, |_, _, cx| cx.notify()).detach();
+        cx.observe(&stores.prefs, |_, _, cx| cx.notify()).detach();
 
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
@@ -236,10 +281,12 @@ impl ReaderPage {
             this.page_input.update(cx, |i, cx| i.select_all(cx));
         })
         .detach();
-        let zoom = stores.prefs.read(cx).prefs.zoom;
+        let prefs = &stores.prefs.read(cx).prefs;
+        let (zoom, mode) = (prefs.zoom, prefs.reading_mode);
         let size = window.viewport_size();
         let mut this = Self {
-            uid,
+            source,
+            tab_bar,
             stores,
             images,
             load: Load::Loading,
@@ -253,12 +300,24 @@ impl ReaderPage {
             viewer_h: f32::from(size.height),
             last_page_w: 0.0,
             scroll: Scroll::Idle,
+            mode,
+            page_scroll: ScrollHandle::new(),
+            last_swipe: None,
             focus,
             page_input,
             _task: None,
+            _local_save: None,
         };
         this.load(cx);
         this
+    }
+
+    /// The library comic being read; `None` for a local file, which has no library entry.
+    fn uid(&self) -> Option<&str> {
+        match &self.source {
+            ReaderSource::Library { uid } => Some(uid),
+            ReaderSource::LocalFile { .. } => None,
+        }
     }
 
     fn list(&self) -> Option<&ListState> {
@@ -286,11 +345,16 @@ impl ReaderPage {
     /// saved position, then show the viewer scrolled there. Bookmarks are optional.
     fn load(&mut self, cx: &mut Context<Self>) {
         self.load = Load::Loading;
+        if let ReaderSource::LocalFile { path } = &self.source {
+            return self.load_local(path.clone(), cx);
+        }
+        let Some(uid) = self.uid().map(str::to_owned) else {
+            return;
+        };
         let Some(client) = self.stores.comics.read(cx).client.clone() else {
             self.load = Load::Error("Server is not ready".into());
             return;
         };
-        let uid = self.uid.clone();
         let comics = self.stores.comics.clone();
         let images = self.images.clone();
         cx.notify();
@@ -325,6 +389,39 @@ impl ReaderPage {
                 warm.await;
             }
             let bookmarks = fetch_bookmarks(client, uid).await;
+            this.update(cx, |t, cx| t.apply_pages(total, saved, bookmarks, cx))
+                .ok();
+        }));
+    }
+
+    /// Local file: list the archive's pages in-process and open on the remembered page (page 1
+    /// when none is saved or the file was finished).
+    fn load_local(&mut self, path: std::path::PathBuf, cx: &mut Context<Self>) {
+        let images = self.images.clone();
+        cx.notify();
+        self._task = Some(cx.spawn(async move |this, cx| {
+            let opened = runtime::run(async move {
+                tokio::task::spawn_blocking(move || {
+                    let local = LocalArchive::open(path.clone())?;
+                    let bookmarks = local.bookmarks();
+                    let saved = local_progress::resume_page(&path, local.len());
+                    Ok((local, bookmarks, saved))
+                })
+                .await
+                .unwrap_or_else(|e| Err(e.to_string()))
+            })
+            .await;
+            let (local, bookmarks, saved) = match opened {
+                Ok((l, b, s)) => (std::sync::Arc::new(l), b, s),
+                Err(e) => return fail(&this, cx, e),
+            };
+            let total = local.len();
+            cx.update(|cx| images.update(cx, |s, _| s.set_local(local)));
+            if let Some(range) = preload_range(total, saved) {
+                let warm =
+                    cx.update(|cx| images.update(cx, |s, cx| s.load_window(range, saved, cx)));
+                warm.await;
+            }
             this.update(cx, |t, cx| t.apply_pages(total, saved, bookmarks, cx))
                 .ok();
         }));
@@ -372,11 +469,14 @@ impl ReaderPage {
         if self.refreshing {
             return;
         }
+        let Some(uid) = self.uid().map(str::to_owned) else {
+            return;
+        };
         let Some(client) = self.stores.comics.read(cx).client.clone() else {
             return;
         };
         self.refreshing = true;
-        let (uid, page) = (self.uid.clone(), self.current);
+        let page = self.current;
         let images = self.images.clone();
         cx.notify();
         self._task = Some(cx.spawn(async move |this, cx| {
@@ -451,6 +551,52 @@ impl ReaderPage {
         }
     }
 
+    /// Move `delta` pages from the one the list is positioned on.
+    fn turn_page(&mut self, delta: i32, cx: &mut Context<Self>) {
+        let Some(list) = self.list() else {
+            return;
+        };
+        let page = list.logical_scroll_top().item_ix as i32 + 1;
+        self.go_to_page((page + delta).max(1) as u32, cx);
+    }
+
+    /// Horizontal mode: the wheel scrolls within the page and turns it once the page cannot scroll
+    /// further that way. Returns whether the event was used up.
+    fn wheel_page(&mut self, ev: &ScrollWheelEvent, cx: &mut Context<Self>) -> bool {
+        let delta = ev.delta.pixel_delta(px(20.0));
+        let (dx, dy) = (f32::from(delta.x), f32::from(delta.y));
+        let offset = self.page_scroll.offset();
+        let max = self.page_scroll.max_offset();
+        let vertical = dy.abs() > dx.abs();
+        let (d, offset, max) = if vertical {
+            (dy, f32::from(offset.y), f32::from(max.y))
+        } else {
+            (dx, f32::from(offset.x), f32::from(max.x))
+        };
+        if d == 0.0 {
+            return false;
+        }
+        let same_swipe = matches!(ev.delta, ScrollDelta::Pixels(_)) && {
+            let now = std::time::Instant::now();
+            self.last_swipe
+                .replace(now)
+                .is_some_and(|t| now - t < SWIPE_GAP)
+        };
+        let can_scroll = if d < 0.0 {
+            offset > 0.5 - max
+        } else {
+            offset < -0.5
+        };
+        if can_scroll {
+            return false;
+        }
+        if !same_swipe {
+            let mirrored = !vertical && self.mode == ReadingMode::HorizontalRtl;
+            self.turn_page(if (d < 0.0) != mirrored { 1 } else { -1 }, cx);
+        }
+        true
+    }
+
     fn zoom_to(&mut self, zoom: f32, cx: &mut Context<Self>) {
         let zoom = clamp_zoom(zoom, self.viewer_w);
         if (zoom - self.zoom).abs() < 1e-4 {
@@ -478,8 +624,21 @@ impl ReaderPage {
         }
         loaded.touched = true;
         let (page, total) = (self.current, loaded.total);
+        let Some(uid) = self.uid().map(str::to_owned) else {
+            if let ReaderSource::LocalFile { path } = &self.source {
+                let path = path.clone();
+                self._local_save = Some(cx.spawn(async move |_, cx| {
+                    cx.background_executor()
+                        .timer(std::time::Duration::from_millis(500))
+                        .await;
+                    cx.background_executor()
+                        .spawn(async move { local_progress::save_page(&path, page) })
+                        .await;
+                }));
+            }
+            return;
+        };
         let (per, read) = progress(page, total);
-        let uid = self.uid.clone();
         self.stores.comics.update(cx, |s, cx| {
             s.update(&uid, cx, |c| {
                 c.read_per = per;
@@ -491,11 +650,12 @@ impl ReaderPage {
 
     /// `ReaderNext`: the entry after this one in its folder.
     fn next_entry(&self, cx: &App) -> Option<LibraryEntry> {
+        let uid = self.uid()?;
         let lib = self.stores.library.read(cx);
-        let entry = lib.find_entry(&self.uid)?;
+        let entry = lib.find_entry(uid)?;
         let parent = (!entry.parent_id.is_empty()).then(|| entry.parent_id.clone());
         let siblings = lib.items(false, parent.as_deref());
-        let ix = siblings.iter().position(|e| e.uid == self.uid)?;
+        let ix = siblings.iter().position(|e| e.uid == uid)?;
         siblings.into_iter().skip(ix + 1).find(|e| !e.did)
     }
 
@@ -513,7 +673,12 @@ impl ReaderPage {
             return;
         }
         let page_px = self.viewer_h * 0.9;
+        let horizontal = self.mode != ReadingMode::Vertical;
         match key {
+            "pagedown" | "down" if horizontal => self.turn_page(1, cx),
+            "pageup" | "up" if horizontal => self.turn_page(-1, cx),
+            "space" if horizontal => self.turn_page(if m.shift { -1 } else { 1 }, cx),
+            "end" if horizontal => self.go_to_page(self.total(), cx),
             "escape" if self.bookmarks_open => {
                 self.bookmarks_open = false;
                 cx.notify();
@@ -579,14 +744,21 @@ fn tool_button(id: &'static str) -> gpui::Stateful<gpui::Div> {
 impl ReaderPage {
     fn toolbar(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         let spinning = self.refreshing;
-        let title: gpui::SharedString = self
-            .stores
-            .library
-            .read(cx)
-            .find_entry(&self.uid)
-            .map(|e| e.name.clone())
-            .unwrap_or_default()
-            .into();
+        let title: gpui::SharedString = match &self.source {
+            ReaderSource::Library { uid } => self
+                .stores
+                .library
+                .read(cx)
+                .find_entry(uid)
+                .map(|e| e.name.clone())
+                .unwrap_or_default(),
+            ReaderSource::LocalFile { path } => path
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default(),
+        }
+        .into();
+        let is_library = self.uid().is_some();
         div()
             .flex()
             .items_center()
@@ -657,12 +829,34 @@ impl ReaderPage {
                     )
                     .child(format!("/ {}", self.total())),
             )
+            .child(prefs_dropdown(
+                "reading-mode",
+                [
+                    ReadingMode::Vertical,
+                    ReadingMode::Horizontal,
+                    ReadingMode::HorizontalRtl,
+                ]
+                .map(|v| (v, v.label())),
+                self.mode,
+                true,
+                &self.stores.prefs,
+                cx,
+                |p, v, cx| p.update(cx, |p| p.reading_mode = v),
+            ))
             .child(
-                tool_button("reader-refresh")
-                    .opacity(if spinning { 0.4 } else { 1.0 })
-                    .on_click(cx.listener(|this, _, _, cx| this.refresh(cx)))
-                    .child(icon(Icon::Refresh, px(16.0)).text_color(theme::text())),
+                tool_button("reader-zoom-reset")
+                    .tooltip(|_, cx| cx.new(|_| HoverTip("Reset zoom (Ctrl+0)".into())).into())
+                    .on_click(cx.listener(|this, _, _, cx| this.zoom_to(1.0, cx)))
+                    .child("100%"),
             )
+            .when(is_library, |s| {
+                s.child(
+                    tool_button("reader-refresh")
+                        .opacity(if spinning { 0.4 } else { 1.0 })
+                        .on_click(cx.listener(|this, _, _, cx| this.refresh(cx)))
+                        .child(icon(Icon::Refresh, px(16.0)).text_color(theme::text())),
+                )
+            })
             .children(window_controls(window))
     }
 
@@ -691,6 +885,7 @@ impl ReaderPage {
                     .bg(rgba(0xffffff1a))
                     .child(div().h_full().w(relative(frac)).bg(theme::accent())),
             )
+            .children(self.tab_bar.clone())
             .when(self.bookmarks_open, |s| s.child(self.bookmark_menu(cx)))
     }
 
@@ -854,25 +1049,19 @@ impl ReaderPage {
 }
 
 /// One page: a fixed-size frame (so layout never jumps), with the image, a spinner or a retry.
-fn page_item(
-    ix: usize,
-    page_w: f32,
-    images: &gpui::Entity<PageImages>,
-    cx: &mut App,
-) -> AnyElement {
+fn page_frame(ix: usize, w: f32, h: f32, images: &gpui::Entity<PageImages>, cx: &App) -> gpui::Div {
     let page = ix as u32 + 1;
     let store = images.read(cx);
-    let h = page_w * store.aspect(page).unwrap_or(DEFAULT_ASPECT);
     let frame = div()
         .relative()
         .flex_none()
-        .w(px(page_w))
+        .w(px(w))
         .h(px(h))
         .bg(theme::bg_panel());
-    let frame = match store.get(page) {
+    match store.get(page) {
         Some(PageImg::Ready(image)) => frame.child(
             img(image.clone())
-                .w(px(page_w))
+                .w(px(w))
                 .h(px(h))
                 .object_fit(ObjectFit::Fill),
         ),
@@ -902,12 +1091,17 @@ fn page_item(
             .justify_center()
             .text_color(theme::text_muted())
             .child(format!("{page}")),
-    };
+    }
+}
+
+fn page_item(ix: usize, page_w: f32, images: &gpui::Entity<PageImages>, cx: &App) -> AnyElement {
+    let aspect = images.read(cx).aspect(ix as u32 + 1);
+    let h = page_w * aspect.unwrap_or(DEFAULT_ASPECT);
     div()
         .w_full()
         .flex()
         .justify_center()
-        .child(frame)
+        .child(page_frame(ix, page_w, h, images, cx))
         .into_any_element()
 }
 
@@ -919,6 +1113,20 @@ impl Render for ReaderPage {
         // Re-clamp on resize without touching the saved preference.
         let zoom = self.zoom.clamp(ZOOM_MIN, max_zoom(self.viewer_w));
         let page_w = page_width(zoom, self.viewer_w);
+
+        let mode = self.stores.prefs.read(cx).prefs.reading_mode;
+        if mode != self.mode {
+            self.mode = mode;
+            self.scroll = Scroll::Idle;
+            self.page_scroll.set_offset(Point::default());
+            if let Some(list) = self.list() {
+                list.scroll_to(ListOffset {
+                    item_ix: self.current as usize - 1,
+                    offset_in_item: px(0.0),
+                });
+            }
+        }
+        let horizontal = mode != ReadingMode::Vertical;
 
         let mut viewer = None;
         let ready = match &self.load {
@@ -934,7 +1142,9 @@ impl Render for ReaderPage {
 
             let top = list_state.logical_scroll_top();
             let total = total_pages as usize;
-            let current_ix = {
+            let current_ix = if horizontal {
+                top.item_ix.min(total - 1)
+            } else {
                 let store = self.images.read(cx);
                 most_visible(
                     top.item_ix,
@@ -947,6 +1157,7 @@ impl Render for ReaderPage {
             let page = current_ix as u32 + 1;
             if page != self.current {
                 self.current = page;
+                self.page_scroll.set_offset(point(px(0.0), px(0.0)));
                 // Side effects (progress write) must not run inside render.
                 cx.spawn(async move |this, cx| {
                     this.update(cx, |t, cx| t.on_page_changed(cx)).ok();
@@ -956,7 +1167,11 @@ impl Render for ReaderPage {
 
             // Prefetch what is about to scroll into view; the list only builds visible items.
             let first = top.item_ix as u32 + 1;
-            let visible = (self.viewer_h / (page_w * DEFAULT_ASPECT)).ceil() as u32 + 1;
+            let visible = if horizontal {
+                1
+            } else {
+                (self.viewer_h / (page_w * DEFAULT_ASPECT)).ceil() as u32 + 1
+            };
             let (lo, hi) = (
                 first.saturating_sub(1).max(1),
                 (first + visible + 2).min(total_pages),
@@ -965,6 +1180,28 @@ impl Render for ReaderPage {
 
             let images = self.images.clone();
             let me = cx.entity();
+            let content = if horizontal {
+                let aspect = images.read(cx).aspect(page).unwrap_or(DEFAULT_ASPECT);
+                let stretch = self.stores.prefs.read(cx).prefs.stretch_pages;
+                let (w, h) =
+                    horizontal_page_size(aspect, zoom, self.viewer_w, self.viewer_h, stretch);
+                div()
+                    .id("reader-page")
+                    .track_scroll(&self.page_scroll)
+                    // Repaint so the next wheel event sees the new offset.
+                    .on_scroll_wheel(cx.listener(|_, _, _, cx| cx.notify()))
+                    .size_full()
+                    .flex()
+                    .overflow_scroll()
+                    .child(page_frame(current_ix, w, h, &images, cx).m_auto())
+                    .into_any_element()
+            } else {
+                list(list_state, move |ix, _, cx| {
+                    page_item(ix, page_w, &images, cx)
+                })
+                .size_full()
+                .into_any_element()
+            };
             viewer = Some(
                 div()
                     .id("reader-viewer")
@@ -980,10 +1217,12 @@ impl Render for ReaderPage {
                     // the list never sees the event.
                     .child(
                         canvas(
-                            |_, _, _| (),
-                            move |_, _, window, _| {
+                            |bounds, window, _| {
+                                window.insert_hitbox(bounds, HitboxBehavior::Normal)
+                            },
+                            move |_, hitbox, window, _| {
                                 window.on_mouse_event(
-                                    move |ev: &ScrollWheelEvent, phase, _, cx| {
+                                    move |ev: &ScrollWheelEvent, phase, window, cx| {
                                         if phase != DispatchPhase::Capture {
                                             return;
                                         }
@@ -999,6 +1238,13 @@ impl Render for ReaderPage {
                                                 me.update(cx, |t, cx| t.zoom_by(step, cx));
                                             }
                                             cx.stop_propagation();
+                                        } else if horizontal {
+                                            // Wheeling over the header must not turn pages.
+                                            if hitbox.is_hovered(window)
+                                                && me.update(cx, |t, cx| t.wheel_page(ev, cx))
+                                            {
+                                                cx.stop_propagation();
+                                            }
                                         } else if let ScrollDelta::Lines(lines) = ev.delta {
                                             // Notched wheels jump; ease them. Touchpads (pixel deltas)
                                             // are already smooth and go straight to the list.
@@ -1014,12 +1260,7 @@ impl Render for ReaderPage {
                         .absolute()
                         .size_full(),
                     )
-                    .child(
-                        list(list_state, move |ix, _, cx| {
-                            page_item(ix, page_w, &images, cx)
-                        })
-                        .size_full(),
-                    ),
+                    .child(content),
             );
         }
 
@@ -1069,6 +1310,16 @@ mod tests {
         assert_eq!(page_width(1.0, 1240.0), 900.0);
         assert_eq!(page_width(1.0, 700.0), 700.0);
         assert_eq!(page_width(0.5, 1240.0), 450.0);
+    }
+
+    #[test]
+    fn horizontal_page_fits_height_unless_it_nearly_matches_the_width() {
+        let size = |aspect, zoom, w, stretch| horizontal_page_size(aspect, zoom, w, 900.0, stretch);
+        assert_eq!(size(1.5, 1.0, 1200.0, true), (600.0, 900.0));
+        assert_eq!(size(1.0, 1.0, 800.0, false), (800.0, 800.0));
+        assert_eq!(size(1.0, 1.0, 940.0, false), (900.0, 900.0));
+        assert_eq!(size(1.0, 1.0, 940.0, true), (940.0, 900.0));
+        assert_eq!(size(0.5, 2.0, 800.0, false), (3600.0, 1800.0));
     }
 
     #[test]

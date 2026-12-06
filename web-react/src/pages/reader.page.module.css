@@ -35,8 +35,8 @@
     align-items: center;
     gap: 4px;
     box-sizing: border-box;
-    height: 56px;
-    padding-left: 8px;
+    height: var(--header-height);
+    padding: var(--safe-top) var(--safe-right) 0 max(8px, var(--safe-left));
     background-color: rgba(49, 50, 56, 0.94);
     border-bottom: 1px solid var(--border-subtle);
     position: relative;
@@ -127,6 +127,16 @@
     font-size: 13px;
     font-weight: 600;
     color: #fff;
+}
+
+.readingMode {
+    flex-shrink: 0;
+}
+
+@media (max-width: 640px) {
+    .toolButton span {
+        display: none;
+    }
 }
 
 .counter {
@@ -242,5 +252,107 @@
 @keyframes spin {
     to {
         transform: rotate(360deg);
+    }
+}
+
+.page[data-mode='horizontal'] {
+    overflow-x: auto;
+    overflow-y: hidden;
+    touch-action: pan-x pan-y;
+    scroll-snap-type: x mandatory;
+    overscroll-behavior-x: contain;
+}
+
+.page[data-mode='horizontal'] .viewer {
+    flex-direction: row;
+    align-items: stretch;
+    justify-content: flex-start;
+    max-width: none;
+    height: 100%;
+    margin-inline: 0;
+}
+
+.page[data-mode='horizontal'] .pageWrapper {
+    flex: 0 0 100%;
+    height: 100%;
+    aspect-ratio: auto;
+    display: flex;
+    flex-direction: column;
+    overflow: auto;
+    overscroll-behavior-y: contain;
+    scrollbar-width: none;
+    scroll-snap-align: start;
+    scroll-snap-stop: always;
+    touch-action: pan-x pan-y;
+}
+
+.page[data-mode='horizontal'] .pageWrapper img {
+    flex: none;
+    width: calc(max(100%, 100dvh * var(--img-ratio, 0)) * var(--reader-zoom, 1));
+    max-width: none;
+    height: calc(100dvh * var(--reader-zoom, 1));
+    object-fit: contain;
+    margin: auto;
+}
+
+.page[data-mode='horizontal'] .pageWrapper[data-snap] img {
+    width: calc(100% * var(--reader-zoom, 1));
+    height: auto;
+}
+
+.page[data-mode='horizontal'] .pageWrapper[data-stretch] img {
+    width: calc(100% * var(--reader-zoom, 1));
+    object-fit: fill;
+}
+
+.page[data-mode='horizontal'] .pageWrapper::-webkit-scrollbar {
+    display: none;
+}
+
+.page[data-rtl] {
+    direction: rtl;
+}
+
+.page[data-rtl] > :not(.viewer) {
+    direction: ltr;
+}
+
+@media (max-width: 480px) {
+    .title {
+        padding: 0;
+    }
+
+    .toolbar {
+        gap: 2px;
+    }
+
+    .counter {
+        padding: 0 2px;
+    }
+}
+
+@media (pointer: coarse) {
+    .page[data-mode='vertical'],
+    .page[data-mode='vertical'] .pageWrapper {
+        touch-action: pan-x pan-y;
+    }
+
+    .page[data-mode='vertical'] .viewer {
+        width: calc(min(100%, 900px) * var(--reader-zoom, 1));
+        max-width: none;
+    }
+
+    .toolButton {
+        justify-content: center;
+        min-width: var(--touch-target);
+        height: var(--touch-target);
+    }
+
+    .counterInput {
+        height: var(--touch-control);
+    }
+
+    .bookmarkItem {
+        min-height: var(--touch-target);
     }
 }

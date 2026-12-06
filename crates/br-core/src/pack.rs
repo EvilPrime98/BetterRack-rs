@@ -62,8 +62,12 @@ pub struct PackExtractor {
     decompressor: std::sync::Arc<dyn PackDecompressor>,
 }
 
-pub(crate) fn dedupe(target: &Path) -> PathBuf {
-    if !target.exists() {
+pub fn dedupe(target: &Path) -> PathBuf {
+    dedupe_where(target, Path::exists)
+}
+
+pub fn dedupe_where(target: &Path, taken: impl Fn(&Path) -> bool) -> PathBuf {
+    if !taken(target) {
         return target.to_path_buf();
     }
     let dir = target.parent().unwrap_or(Path::new("."));
@@ -78,7 +82,7 @@ pub(crate) fn dedupe(target: &Path) -> PathBuf {
     let mut index = 2;
     loop {
         let candidate = dir.join(format!("{stem} ({index}){ext}"));
-        if !candidate.exists() {
+        if !taken(&candidate) {
             return candidate;
         }
         index += 1;

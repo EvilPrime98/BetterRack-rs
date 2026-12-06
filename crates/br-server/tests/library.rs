@@ -4,7 +4,7 @@
 use axum::body::Body;
 use axum::http::{Request, StatusCode, header};
 use br_core::config::Config;
-use br_core::uid::{resolve_windows, uid_from_path};
+use br_core::uid::{resolve_in, uid_from_path};
 use br_server::{app, state::AppState};
 use serde_json::{Value, json};
 use std::io::{Cursor, Write};
@@ -87,7 +87,7 @@ impl Reply {
 impl Harness {
     fn uid(&self, rel: &str) -> String {
         let cwd = self.lib.path().to_string_lossy().into_owned();
-        uid_from_path(&resolve_windows(
+        uid_from_path(&resolve_in(
             &self.lib.path().join(rel).to_string_lossy(),
             &cwd,
         ))
@@ -174,7 +174,7 @@ async fn listing_endpoints() {
     assert_eq!(idx[0]["count"], 5);
     assert_eq!(
         idx[0]["uid"],
-        uid_from_path(&resolve_windows(&h.lib.path().to_string_lossy(), "C:\\"))
+        uid_from_path(&resolve_in(&h.lib.path().to_string_lossy(), "C:\\"))
     );
 
     let (_, series) = h.call("GET", "/api/library/by-series", None).await;
@@ -285,6 +285,12 @@ async fn preferences_round_trip_and_inheritance() {
 #[tokio::test]
 async fn identify_endpoints() {
     let h = harness();
+    h.call(
+        "PUT",
+        "/api/settings",
+        Some(json!({ "identifySource": "comicinfo" })),
+    )
+    .await;
     let uid = h.uid("Saga/Saga 1.cbz");
 
     let (s, v) = h
@@ -312,7 +318,7 @@ async fn identify_endpoints() {
         .unwrap();
     assert_eq!(e["identified"], true);
 
-    // No ComicInfo and wikiSearch off: looked up, no match -> `identified: false`, no comic.
+    // No ComicInfo with ComicInfo.xml chosen: looked up, no match -> `identified: false`, no comic.
     let plain = h.uid("Saga/Saga 2.cbz");
     let (_, v) = h
         .call("GET", &format!("/api/library/{plain}/identify"), None)

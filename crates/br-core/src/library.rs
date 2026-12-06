@@ -13,8 +13,11 @@ use crate::archive::Archives;
 use crate::comic_data::{ComicDataStore, ComicRecord};
 use crate::comic_info::{js_number, to_wiki_comic};
 use crate::directories::natural_cmp;
+use crate::fs::{LibraryFs, StdFs};
+use crate::matching;
+use crate::metron::{self, LookupError, MetronLookup, NoMetron, Pending, Queue};
 use crate::series::series_of;
-use crate::settings::Preferences;
+use crate::settings::{IdentifySource, Preferences};
 use crate::sync::{Semaphore, SingleFlight};
 use crate::uid::{resolve_in, uid_from_path};
 use crate::wiki::WikiLookup;
@@ -105,64 +108,66 @@ impl LibraryEntry {
     }
 }
 
-fn mtime_ms(meta: &std::fs::Metadata) -> f64 {
-    let since = meta
-        .modified()
-        .ok()
-        .and_then(|m| m.duration_since(std::time::UNIX_EPOCH).ok())
-        .unwrap_or_default();
-    since.as_secs() as f64 * 1e3 + f64::from(since.subsec_nanos()) / 1e6
-}
-
 fn is_comic_name(name: &str) -> bool {
     COMIC_EXTENSIONS.contains(&crate::archive::extension(name).as_str())
 }
 
+struct Walked {
+    name: String,
+    is_dir: bool,
+    path: String,
+    parent: String,
+}
+
 /// Depth-first walk (symlinked folders are not followed, like `readdir({ recursive })`).
-fn walk(dir: &Path, out: &mut Vec<(String, bool, std::path::PathBuf)>) {
-    let Ok(read) = std::fs::read_dir(dir) else {
+fn walk(fs: &dyn LibraryFs, dir: &str, out: &mut Vec<Walked>) {
+    let Ok(read) = fs.list_dir(dir) else {
         return;
     };
-    for entry in read.filter_map(|e| e.ok()) {
-        let name = entry.file_name().to_string_lossy().into_owned();
-        let is_dir = entry.file_type().is_ok_and(|t| t.is_dir());
-        if is_dir || is_comic_name(&name) {
-            out.push((name, is_dir, entry.path()));
+    for entry in read {
+        if entry.is_dir || is_comic_name(&entry.name) {
+            out.push(Walked {
+                name: entry.name,
+                is_dir: entry.is_dir,
+                path: entry.path.clone(),
+                parent: dir.to_string(),
+            });
         }
-        if is_dir {
-            walk(&entry.path(), out);
+        if entry.is_dir {
+            walk(fs, &entry.path, out);
         }
     }
 }
 
 /// Scan the given library roots (already `outputDirs`, resolved against `cwd` here).
 pub fn scan(roots: &[String], cwd: &str) -> Vec<LibraryEntry> {
+    scan_in(&StdFs, roots, cwd)
+}
+
+pub fn scan_in(fs: &dyn LibraryFs, roots: &[String], cwd: &str) -> Vec<LibraryEntry> {
     let mut found: Vec<(LibraryEntry, String)> = Vec::new(); // (entry, parent path)
     for (library_index, root) in roots.iter().enumerate() {
         let root = resolve_in(root, cwd);
-        if !Path::new(&root).is_dir() {
+        if !fs.stat(&root).is_ok_and(|m| m.is_dir) {
             tracing::error!(lib_path = %root, "skipping unreachable library folder");
             continue;
         }
         let mut raw = Vec::new();
-        walk(Path::new(&root), &mut raw);
-        for (name, did, path) in raw {
-            let abs = resolve_in(&path.to_string_lossy(), cwd);
-            let Ok(meta) = std::fs::metadata(&path) else {
+        walk(fs, &root, &mut raw);
+        for w in raw {
+            let abs = resolve_in(&w.path, cwd);
+            let Ok(meta) = fs.stat(&w.path) else {
                 continue;
             };
-            let parent = path
-                .parent()
-                .map(|p| resolve_in(&p.to_string_lossy(), cwd))
-                .unwrap_or_default();
+            let parent = resolve_in(&w.parent, cwd);
             found.push((
                 LibraryEntry {
                     uid: uid_from_path(&abs),
-                    did,
-                    name,
+                    did: w.is_dir,
+                    name: w.name,
                     path: abs,
                     parent_id: None,
-                    created_at: mtime_ms(&meta),
+                    created_at: meta.mtime_ms,
                     library_index,
                     pref_publisher: None,
                     pref_inheritance: None,
@@ -261,6 +266,14 @@ pub struct Library {
     state: RwLock<State>,
     identify_flight: SingleFlight<String, LibraryEntry>,
     identify_limiter: Semaphore,
+    metron: Arc<dyn MetronLookup>,
+    metron_queue: Arc<Queue>,
+}
+
+impl Drop for Library {
+    fn drop(&mut self) {
+        self.metron_queue.close();
+    }
 }
 
 impl Library {
@@ -281,7 +294,14 @@ impl Library {
             state: RwLock::new(State::default()),
             identify_flight: SingleFlight::default(),
             identify_limiter: Semaphore::new(IDENTIFY_CONCURRENCY),
+            metron: Arc::new(NoMetron),
+            metron_queue: Arc::default(),
         }
+    }
+
+    pub fn with_metron(mut self, metron: Arc<dyn MetronLookup>) -> Self {
+        self.metron = metron;
+        self
     }
 
     fn read(&self) -> std::sync::RwLockReadGuard<'_, State> {
@@ -336,7 +356,7 @@ impl Library {
             .collect();
         let stored = self.comic_data.get_all()?;
 
-        let mut entries = scan(&roots, &self.cwd);
+        let mut entries = scan_in(self.archives.fs().as_ref(), &roots, &self.cwd);
         for entry in &mut entries {
             if let Some(p) = prefs.get(&entry.uid) {
                 entry.pref_publisher = Some(p.pref_publisher.clone());
@@ -412,6 +432,15 @@ impl Library {
 
     pub fn roots(&self) -> Vec<String> {
         self.read().roots.clone()
+    }
+
+    pub fn contains(&self, file: &Path) -> bool {
+        file.canonicalize().is_ok_and(|file| {
+            self.roots()
+                .iter()
+                .filter_map(|root| Path::new(root).canonicalize().ok())
+                .any(|root| file.starts_with(root))
+        })
     }
 
     fn mutate(&self, uid: &str, f: impl FnOnce(&mut LibraryEntry)) -> Option<LibraryEntry> {
@@ -676,8 +705,9 @@ impl Library {
         })
     }
 
-    /// Resolve metadata for one comic on demand: stored result, else `ComicInfo.xml`, else (when
-    /// `wikiSearch` is on) the wiki. Failures are logged and leave the entry un-looked-up.
+    /// Resolve metadata for one comic on demand: the stored result, else a lookup in the chosen
+    /// source only. Failures are logged and leave the entry un-looked-up. A Metron lookup is
+    /// queued instead of made here; see [`Library::pending`].
     pub fn identify(&self, uid: &str) -> Result<LibraryEntry> {
         let entry = self.file_entry_for_identify(uid)?;
         if entry.identified.is_some() {
@@ -689,6 +719,10 @@ impl Library {
             .filter(|s| s.contains_key("identified"))
         {
             return Ok(self.apply_stored(uid, &stored).unwrap_or(entry));
+        }
+        if self.source()? == IdentifySource::Metron {
+            self.metron_queue.request(uid);
+            return Ok(entry);
         }
         Ok(self
             .identify_flight
@@ -704,18 +738,14 @@ impl Library {
     fn identify_job(&self, uid: &str, entry: LibraryEntry) -> LibraryEntry {
         let _permit = self.identify_limiter.acquire();
         let run = || -> Result<()> {
-            let wiki_search = self.prefs.get_app_settings()?.wiki_search;
-            let comic_info = self.archives.comic_info(Path::new(&entry.path))?;
-            if comic_info.is_none() && wiki_search {
-                tracing::debug!(
-                    uid,
-                    "no usable ComicInfo.xml found; falling back to wiki lookup"
-                );
-            }
-            let found = match &comic_info {
-                Some(info) => Some(to_wiki_comic(info)),
-                None if wiki_search => self.wiki.get_comic(&entry.name, None)?,
-                None => None,
+            let source = self.source()?;
+            let found = match source {
+                IdentifySource::Wiki => self.wiki.get_comic(&entry.name, None)?,
+                IdentifySource::Comicinfo => self
+                    .archives
+                    .comic_info(Path::new(&entry.path))?
+                    .map(|info| to_wiki_comic(&info)),
+                IdentifySource::Metron => return Ok(()),
             };
             if let Some(fresh) = self
                 .comic_data
@@ -726,21 +756,9 @@ impl Library {
                 return Ok(());
             }
             match found {
-                Some(found) => {
-                    let meta_source = if comic_info.is_some() {
-                        "comicinfo"
-                    } else {
-                        "wiki"
-                    };
-                    self.store_identified(uid, found, meta_source)?;
-                }
-                None => {
-                    self.comic_data.upsert(
-                        uid,
-                        json!({ "identified": false }).as_object().expect("object"),
-                    )?;
-                    self.mutate(uid, |e| e.identified = Some(false));
-                }
+                Some(found) => self.store_identified(uid, found, source.as_str())?,
+                None if self.source()? == source => self.store_not_found(uid)?,
+                None => {}
             }
             Ok(())
         };
@@ -748,6 +766,109 @@ impl Library {
             tracing::error!(err = %e, "failed to identify library entry");
         }
         self.get(uid).unwrap_or(entry)
+    }
+
+    fn source(&self) -> Result<IdentifySource> {
+        Ok(self.prefs.get_app_settings()?.identify_source)
+    }
+
+    fn store_not_found(&self, uid: &str) -> Result<()> {
+        self.comic_data.upsert(
+            uid,
+            json!({ "identified": false }).as_object().expect("object"),
+        )?;
+        self.mutate(uid, |e| e.identified = Some(false));
+        Ok(())
+    }
+
+    pub(crate) fn metron_queue(&self) -> Arc<Queue> {
+        self.metron_queue.clone()
+    }
+
+    pub(crate) fn metron_lookup(&self, uid: &str) -> std::result::Result<(), LookupError> {
+        let failed = |e: CoreError| LookupError::Failed(e.to_string());
+        let wanted = || -> Result<Option<LibraryEntry>> {
+            if self.source()? != IdentifySource::Metron {
+                return Ok(None);
+            }
+            let Some(entry) = self.get(uid).filter(|e| !e.did && e.identified.is_none()) else {
+                return Ok(None);
+            };
+            if let Some(stored) = self
+                .comic_data
+                .get_by_uid(uid)?
+                .filter(|s| s.contains_key("identified"))
+            {
+                self.apply_stored(uid, &stored);
+                return Ok(None);
+            }
+            Ok(Some(entry))
+        };
+        let Some(entry) = wanted().map_err(failed)? else {
+            return Ok(());
+        };
+        let info = self
+            .archives
+            .comic_info(Path::new(&entry.path))
+            .unwrap_or_else(|e| {
+                tracing::warn!(uid, err = %e, "could not read ComicInfo.xml");
+                None
+            });
+        let found = self
+            .metron
+            .identify(&matching::hints(&entry.name, info.as_ref()))?;
+        if wanted().map_err(failed)?.is_none() {
+            return Ok(());
+        }
+        match found {
+            Some(comic) => self.store_identified(uid, comic, IdentifySource::Metron.as_str()),
+            None => self.store_not_found(uid),
+        }
+        .map_err(failed)
+    }
+
+    pub fn pending(&self, uid: &str) -> Option<Pending> {
+        self.metron_queue.pending(uid)
+    }
+
+    pub fn metron_paused(&self) -> Result<Option<&'static str>> {
+        if let Some(reason) = self.metron_queue.paused() {
+            return Ok(Some(reason));
+        }
+        Ok(self.prefs.metron_key()?.is_none().then_some(metron::NO_KEY))
+    }
+
+    pub fn pause_metron(&self, reason: &'static str) {
+        self.metron_queue.pause(reason);
+    }
+
+    pub fn resume_metron(&self) {
+        self.metron_queue.resume();
+    }
+
+    fn paused_error(reason: &str) -> CoreError {
+        CoreError::Metron(format!(
+            "Metron identification is paused: {reason} Check your API key in Settings."
+        ))
+    }
+
+    pub fn source_changed(&self) -> Result<()> {
+        self.metron_queue.clear();
+        self.comic_data.forget_not_found()?;
+        let mut s = self.write();
+        for e in s.entries.iter_mut().filter(|e| e.identified == Some(false)) {
+            e.identified = None;
+        }
+        s.resolved = None;
+        Ok(())
+    }
+
+    pub fn comic_info_comic(&self, uid: &str) -> Result<Option<Value>> {
+        let entry = self.file_entry(uid, "File not found.")?;
+        Ok(self
+            .archives
+            .comic_info(Path::new(&entry.path))?
+            .map(|info| to_wiki_comic(&info)))
     }
 
     fn store_identified(&self, uid: &str, comic: Value, meta_source: &str) -> Result<()> {
@@ -779,6 +900,9 @@ impl Library {
             .map(|e| e.uid.clone())
             .collect();
         let total = files.len();
+        if self.source()? == IdentifySource::Metron {
+            return self.identify_library_on_metron(&files, on_progress);
+        }
         on_progress(0, total);
         let done = Mutex::new(0usize);
         let failure: Mutex<Option<CoreError>> = Mutex::new(None);
@@ -802,15 +926,46 @@ impl Library {
         Ok(())
     }
 
+    fn identify_library_on_metron(
+        &self,
+        files: &[String],
+        on_progress: &(dyn Fn(usize, usize) + Sync),
+    ) -> Result<()> {
+        let stored = self.comic_data.get_all()?;
+        let todo: Vec<String> = files
+            .iter()
+            .filter(|uid| {
+                let looked_up = stored
+                    .get(uid.as_str())
+                    .is_some_and(|s| s.get("identified").is_some());
+                !looked_up && self.get(uid).is_some_and(|e| e.identified.is_none())
+            })
+            .cloned()
+            .collect();
+        let total = files.len();
+        self.metron_queue.push_all(&todo);
+        self.metron_queue
+            .wait_for(&todo, |left| on_progress(total - left, total))
+            .map_err(Self::paused_error)
+    }
+
     /// Clear one entry's stored identification and immediately look it up again.
     pub fn reidentify_file(&self, uid: &str) -> Result<LibraryEntry> {
         self.file_entry_for_identify(uid)?;
+        let metron = self.source()? == IdentifySource::Metron;
+        if metron && let Some(reason) = self.metron_paused()? {
+            return Err(Self::paused_error(reason));
+        }
         self.comic_data.clear_identification(uid, None)?;
         self.mutate(uid, |e| {
             e.identified = None;
             e.comic = None;
             e.meta_source = None;
         });
+        if metron {
+            self.metron_queue.push_front(uid);
+            return self.file_entry_for_identify(uid);
+        }
         self.identify(uid)
     }
 
@@ -832,15 +987,16 @@ impl Library {
         for e in s.entries.iter_mut().filter(|e| !e.did) {
             e.identified = None;
             e.comic = None;
+            e.meta_source = None;
         }
         s.resolved = None;
         Ok(())
     }
 
     /// A manual identify pick.
-    pub fn commit_identify(&self, uid: &str, comic: Value) -> Result<()> {
+    pub fn commit_identify(&self, uid: &str, comic: Value, source: IdentifySource) -> Result<()> {
         self.file_entry(uid, "File not found.")?;
-        self.store_identified(uid, comic, "wiki")
+        self.store_identified(uid, comic, source.as_str())
     }
 
     pub fn create_folder(&self, name: &str, parent_uid: Option<&str>) -> Result<()> {
@@ -859,7 +1015,10 @@ impl Library {
                 }
             },
         };
-        std::fs::create_dir_all(resolve_in(name, &base))?;
+        self.writable(&base)?;
+        self.archives
+            .fs()
+            .create_dir_all(&resolve_in(name, &base))?;
         self.rescan()
     }
 
@@ -881,6 +1040,8 @@ impl Library {
             }
             target.path
         };
+        self.writable(&file.path)?;
+        self.writable(&target_path)?;
         let name = basename(&file.path);
         let new_path = resolve_in(&name, &target_path);
 
@@ -901,18 +1062,19 @@ impl Library {
                     "The folder is already in that location.".into(),
                 ));
             }
-            if target.starts_with(&format!("{source}\\")) {
+            if Path::new(&target).starts_with(&source) {
                 return Err(CoreError::Move(
                     "A folder cannot be moved into one of its own subfolders.".into(),
                 ));
             }
         }
-        if Path::new(&new_path).exists() {
+        let fs = self.archives.fs();
+        if fs.exists(&new_path) {
             return Err(CoreError::Move(format!(
                 "An entry named \"{name}\" already exists in the target location."
             )));
         }
-        std::fs::rename(&file.path, &new_path)?;
+        fs.rename(&file.path, &new_path)?;
         self.rescan()
     }
 
@@ -933,23 +1095,25 @@ impl Library {
                 folder.path
             }
         };
+        self.writable(&base)?;
         let base = std::path::PathBuf::from(resolve_in(&base, &self.cwd));
 
+        let fs = self.archives.fs();
         let mut found = Vec::new();
-        walk(&base, &mut found);
-        found.sort_by_key(|(_, _, p)| std::cmp::Reverse(p.components().count()));
+        walk(fs.as_ref(), &base.to_string_lossy(), &mut found);
+        found
+            .sort_by_key(|w| std::cmp::Reverse(std::path::Path::new(&w.path).components().count()));
 
-        for (name, is_dir, path) in &found {
-            if *is_dir || path.parent() == Some(base.as_path()) {
+        for w in &found {
+            if w.is_dir || std::path::Path::new(&w.path).parent() == Some(base.as_path()) {
                 continue;
             }
-            let dest = crate::pack::dedupe(&base.join(name));
-            std::fs::rename(path, dest)?;
+            let dest =
+                crate::pack::dedupe_where(&base.join(&w.name), |p| fs.exists(&p.to_string_lossy()));
+            fs.rename(&w.path, &dest.to_string_lossy())?;
         }
-        for (_, is_dir, path) in &found {
-            if *is_dir {
-                let _ = std::fs::remove_dir(path);
-            }
+        for w in found.iter().filter(|w| w.is_dir) {
+            let _ = fs.remove_empty_dir(&w.path);
         }
         self.rescan()
     }
@@ -961,14 +1125,23 @@ impl Library {
         if !folder.did {
             return Err(CoreError::Invalid("Target is not a folder.".into()));
         }
-        ignore_not_found(std::fs::remove_dir_all(&folder.path))?;
+        self.writable(&folder.path)?;
+        ignore_not_found(self.archives.fs().remove_dir_all(&folder.path))?;
         self.rescan()
     }
 
     pub fn delete_file(&self, uid: &str) -> Result<()> {
         let file = self.file_entry(uid, "File not found.")?;
-        ignore_not_found(std::fs::remove_file(&file.path))?;
+        self.writable(&file.path)?;
+        ignore_not_found(self.archives.fs().remove_file(&file.path))?;
         self.rescan()
+    }
+
+    fn writable(&self, path: &str) -> Result<()> {
+        self.archives
+            .fs()
+            .check_writable(path)
+            .map_err(|e| CoreError::DeviceFolder(e.to_string()))
     }
 }
 
@@ -1264,7 +1437,11 @@ mod tests {
         old.set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(48 * 3600))
             .unwrap();
         f.rescan();
-        let now = mtime_ms(&std::fs::metadata(f.root.path().join("new.cbz")).unwrap()) + 1000.0;
+        let now = StdFs
+            .stat(&f.root.path().join("new.cbz").to_string_lossy())
+            .unwrap()
+            .mtime_ms
+            + 1000.0;
         let r = f.lib.recent(None, now);
         assert_eq!(
             r["items"]
@@ -1437,9 +1614,16 @@ mod tests {
         assert_eq!(f.lib.get(&f.uid("c.cbz")).unwrap().identified, None);
     }
 
+    fn choose(f: &Fixture, source: &str) {
+        f.prefs
+            .update_app_settings(json!({ "identifySource": source }).as_object().unwrap())
+            .unwrap();
+    }
+
     #[test]
     fn identify_uses_comic_info_and_persists() {
         let f = fixture();
+        choose(&f, "comicinfo");
         f.cbz("Saga 1.cbz", &[("1.png", b"x"), ("ComicInfo.xml", XML)]);
         f.rescan();
         let uid = f.uid("Saga 1.cbz");
@@ -1463,7 +1647,7 @@ mod tests {
     }
 
     #[test]
-    fn identify_without_metadata_records_no_match_and_obeys_wiki_search() {
+    fn identify_without_metadata_records_no_match_and_obeys_the_source() {
         struct Stub(AtomicUsize);
         impl WikiLookup for Stub {
             fn get_comic(&self, title: &str, _: Option<&str>) -> Result<Option<Value>> {
@@ -1479,7 +1663,8 @@ mod tests {
         f.cbz("plain2.cbz", &[("1.png", b"x")]);
         f.rescan();
 
-        // wikiSearch off: no lookup, recorded as "looked up, no match".
+        // ComicInfo.xml chosen: nothing goes online, recorded as "looked up, no match".
+        choose(&f, "comicinfo");
         let off = f.lib.identify(&f.uid("plain.cbz")).unwrap();
         assert_eq!(off.identified, Some(false));
         assert_eq!(stub.0.load(Ordering::SeqCst), 0);
@@ -1491,9 +1676,7 @@ mod tests {
             false
         );
 
-        f.prefs
-            .update_app_settings(json!({"wikiSearch": true}).as_object().unwrap())
-            .unwrap();
+        choose(&f, "wiki");
         let on = f.lib.identify(&f.uid("plain2.cbz")).unwrap();
         assert_eq!(
             (on.identified, on.meta_source.as_deref()),
@@ -1538,9 +1721,6 @@ mod tests {
         }
         let slow = Arc::new(Slow(AtomicUsize::new(0)));
         let f = fixture_with(slow.clone());
-        f.prefs
-            .update_app_settings(json!({"wikiSearch": true}).as_object().unwrap())
-            .unwrap();
         f.cbz("x.cbz", &[("1.png", b"x")]);
         f.rescan();
         let uid = f.uid("x.cbz");
@@ -1555,6 +1735,7 @@ mod tests {
     #[test]
     fn reidentify_unidentify_reset_and_commit() {
         let f = fixture();
+        choose(&f, "comicinfo");
         f.cbz("Saga 1.cbz", &[("1.png", b"x"), ("ComicInfo.xml", XML)]);
         f.cbz("other.cbz", &[("1.png", b"x")]);
         f.rescan();
@@ -1582,6 +1763,7 @@ mod tests {
             .commit_identify(
                 &other,
                 json!({"title": "Picked", "pageId": 5, "sourceWiki": "dc"}),
+                IdentifySource::Wiki,
             )
             .unwrap();
         let picked = f.lib.get(&other).unwrap();
@@ -1612,7 +1794,7 @@ mod tests {
         );
         assert_eq!(
             f.lib
-                .commit_identify(&f.uid(""), json!({}))
+                .commit_identify(&f.uid(""), json!({}), IdentifySource::Wiki)
                 .unwrap_err()
                 .to_string(),
             "File not found."

@@ -23,31 +23,13 @@ jobs:
       - name: Format
         run: cargo fmt --all --check
 
+      - name: Black-box cases
+        shell: bash
+        run: tests/run.sh
+
       - name: Test
         run: cargo test --locked --workspace
 
       - name: Clippy
         run: cargo clippy --locked --workspace --all-targets -- -D warnings
         continue-on-error: true # not clean yet: surfaced, not blocking
-
-  linux:
-    name: Build & test (Linux)
-    runs-on: ubuntu-latest
-    # The package list below is unverified.
-    continue-on-error: true
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: System libraries
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libxcb1-dev libx11-xcb-dev \
-            libvulkan-dev libfontconfig-dev libasound2-dev libssl-dev libdbus-1-dev pkg-config
-
-      - uses: dtolnay/rust-toolchain@stable
-
-      - uses: Swatinem/rust-cache@v2
-
-      - name: Test
-        run: cargo test --locked --workspace

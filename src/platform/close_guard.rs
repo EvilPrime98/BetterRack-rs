@@ -20,13 +20,14 @@ pub fn describe_active_downloads(active: usize) -> String {
 
 /// Whether the window may close now: at once when nothing is downloading (or the server cannot be
 /// asked, since then there is nothing to protect), otherwise after the user answers the dialog.
-pub async fn confirm_close(client: ApiClient, cx: &mut AsyncApp) -> bool {
-    let active = runtime::run(async move { client.active_download_count().await })
+pub async fn confirm_close(client: ApiClient, web_downloads: usize, cx: &mut AsyncApp) -> bool {
+    let queued = runtime::run(async move { client.active_download_count().await })
         .await
         .unwrap_or_else(|e| {
             tracing::warn!("close guard could not read the download jobs: {e}");
             0
         });
+    let active = queued + web_downloads;
     if active == 0 {
         return true;
     }

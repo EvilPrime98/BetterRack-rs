@@ -7,7 +7,7 @@ use axum::http::{Request, StatusCode};
 use axum::response::IntoResponse;
 use axum::routing::get;
 use br_core::config::Config;
-use br_core::uid::{resolve_windows, uid_from_path};
+use br_core::uid::{resolve_in, uid_from_path};
 use br_server::app;
 use br_server::state::AppState;
 use br_server::wiki::LiveWiki;
@@ -102,7 +102,7 @@ async fn harness(wiki_search: bool) -> Harness {
     state
         .prefs
         .update_app_settings(
-            json!({ "outputDirs": [lib.path().to_string_lossy()], "wikiSearch": wiki_search })
+            json!({ "outputDirs": [lib.path().to_string_lossy()], "identifySource": if wiki_search { "wiki" } else { "comicinfo" } })
                 .as_object()
                 .unwrap(),
         )
@@ -136,7 +136,7 @@ impl Harness {
 
     fn uid(&self, rel: &str) -> String {
         let cwd = self.lib.path().to_string_lossy().into_owned();
-        uid_from_path(&resolve_windows(
+        uid_from_path(&resolve_in(
             &self.lib.path().join(rel).to_string_lossy(),
             &cwd,
         ))
@@ -237,7 +237,7 @@ async fn comic_lookup_returns_what_better_wiki_returned() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn identify_falls_back_to_the_wiki_only_when_wiki_search_is_on() {
+async fn identify_asks_the_wiki_only_when_it_is_the_source() {
     let off = harness(false).await;
     let (_, v) = off
         .get(&format!("/api/library/{}/identify", off.uid(HULK)))

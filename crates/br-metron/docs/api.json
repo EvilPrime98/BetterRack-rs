@@ -1,0 +1,5894 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "Metron Comicbook Database",
+    "version": "1.0.0",
+    "description": "Unofficial spec, hand-derived from https://github.com/Metron-Project/metron at commit 38f0f7f (2026-12-03). Not tested against the live API. Covers what a regular account can call; editor-only writes (see api.md) are left out. Errors share the shape {\"detail\": string}; validation errors are {field: [message]}."
+  },
+  "servers": [
+    {
+      "url": "https://metron.cloud"
+    }
+  ],
+  "security": [
+    {
+      "token": []
+    },
+    {
+      "basic": []
+    }
+  ],
+  "x-rate-limits": {
+    "burst": "20/minute",
+    "sustained": "5000/day (higher for supporters)",
+    "headers": [
+      "X-RateLimit-{Burst,Sustained}-{Limit,Remaining,Reset}",
+      "Retry-After (on 429)"
+    ],
+    "note": "A 304 also counts. Read the limits from the headers."
+  },
+  "paths": {
+    "/api/arc/": {
+      "get": {
+        "tags": [
+          "arc"
+        ],
+        "operationId": "api_arc_get",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "modified_gt",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            }
+          },
+          {
+            "name": "cv_id",
+            "in": "query",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "gcd_id",
+            "in": "query",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaginatedArcListList"
+                }
+              }
+            }
+          }
+        },
+        "x-page-size": 100
+      }
+    },
+    "/api/arc/{id}/": {
+      "get": {
+        "tags": [
+          "arc"
+        ],
+        "operationId": "api_arc_id_get",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "If-Modified-Since",
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArcRead"
+                }
+              }
+            }
+          },
+          "304": {
+            "description": "Not modified"
+          }
+        }
+      }
+    },
+    "/api/arc/{id}/issue_list/": {
+      "get": {
+        "tags": [
+          "arc"
+        ],
+        "operationId": "api_arc_id_issue_list_get",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "If-Modified-Since",
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaginatedIssueListList"
+                }
+              }
+            }
+          },
+          "304": {
+            "description": "Not modified"
+          }
+        },
+        "x-page-size": 100
+      }
+    },
+    "/api/character/": {
+      "get": {
+        "tags": [
+          "character"
+        ],
+        "operationId": "api_character_get",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "modified_gt",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            }
+          },
+          {
+            "name": "cv_id",
+            "in": "query",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "gcd_id",
+            "in": "query",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaginatedCharacterListList"
+                }
+              }
+            }
+          }
+        },
+        "x-page-size": 100
+      }
+    },
+    "/api/character/{id}/": {
+      "get": {
+        "tags": [
+          "character"
+        ],
+        "operationId": "api_character_id_get",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "If-Modified-Since",
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CharacterRead"
+                }
+              }
+            }
+          },
+          "304": {
+            "description": "Not modified"
+          }
+        }
+      }
+    },
+    "/api/character/{id}/issue_list/": {
+      "get": {
+        "tags": [
+          "character"
+        ],
+        "operationId": "api_character_id_issue_list_get",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "If-Modified-Since",
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaginatedIssueListList"
+                }
+              }
+            }
+          },
+          "304": {
+            "description": "Not modified"
+          }
+        },
+        "x-page-size": 100
+      }
+    },
+    "/api/creator/": {
+      "get": {
+        "tags": [
+          "creator"
+        ],
+        "operationId": "api_creator_get",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "modified_gt",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            }
+          },
+          {
+            "name": "cv_id",
+            "in": "query",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "gcd_id",
+            "in": "query",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaginatedCreatorListList"
+                }
+              }
+            }
+          }
+        },
+        "x-page-size": 100
+      }
+    },
+    "/api/creator/{id}/": {
+      "get": {
+        "tags": [
+          "creator"
+        ],
+        "operationId": "api_creator_id_get",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "If-Modified-Since",
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreatorRead"
+                }
+              }
+            }
+          },
+          "304": {
+            "description": "Not modified"
+          }
+        }
+      }
+    },
+    "/api/imprint/": {
+      "get": {
+        "tags": [
+          "imprint"
+        ],
+        "operationId": "api_imprint_get",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "modified_gt",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            }
+          },
+          {
+            "name": "cv_id",
+            "in": "query",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "gcd_id",
+            "in": "query",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaginatedImprintListList"
+                }
+              }
+            }
+          }
+        },
+        "x-page-size": 100
+      }
+    },
+    "/api/imprint/{id}/": {
+      "get": {
+        "tags": [
+          "imprint"
+        ],
+        "operationId": "api_imprint_id_get",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "If-Modified-Since",
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImprintRead"
+                }
+              }
+            }
+          },
+          "304": {
+            "description": "Not modified"
+          }
+        }
+      }
+    },
+    "/api/team/": {
+      "get": {
+        "tags": [
+          "team"
+        ],
+        "operationId": "api_team_get",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "modified_gt",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            }
+          },
+          {
+            "name": "cv_id",
+            "in": "query",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "gcd_id",
+            "in": "query",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaginatedTeamListList"
+                }
+              }
+            }
+          }
+        },
+        "x-page-size": 100
+      }
+    },
+    "/api/team/{id}/": {
+      "get": {
+        "tags": [
+          "team"
+        ],
+        "operationId": "api_team_id_get",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "If-Modified-Since",
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TeamRead"
+                }
+              }
+            }
+          },
+          "304": {
+            "description": "Not modified"
+          }
+        }
+      }
+    },
+    "/api/team/{id}/issue_list/": {
+      "get": {
+        "tags": [
+          "team"
+        ],
+        "operationId": "api_team_id_issue_list_get",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "If-Modified-Since",
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaginatedIssueListList"
+                }
+              }
+            }
+          },
+          "304": {
+            "description": "Not modified"
+          }
+        },
+        "x-page-size": 100
+      }
+    },
+    "/api/universe/": {
+      "get": {
+        "tags": [
+          "universe"
+        ],
+        "operationId": "api_universe_get",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "modified_gt",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            }
+          },
+          {
+            "name": "designation",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaginatedUniverseListList"
+                }
+              }
+            }
+          }
+        },
+        "x-page-size": 100
+      }
+    },
+    "/api/universe/{id}/": {
+      "get": {
+        "tags": [
+          "universe"
+        ],
+        "operationId": "api_universe_id_get",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "If-Modified-Since",
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UniverseRead"
+                }
+              }
+            }
+          },
+          "304": {
+            "description": "Not modified"
+          }
+        }
+      }
+    },
+    "/api/publisher/": {
+      "get": {
+        "tags": [
+          "publisher"
+        ],
+        "operationId": "api_publisher_get",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "modified_gt",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            }
+          },
+          {
+            "name": "cv_id",
+            "in": "query",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "gcd_id",
+            "in": "query",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "alt_names",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaginatedPublisherListList"
+                }
+              }
+            }
+          }
+        },
+        "x-page-size": 100
+      }
+    },
+    "/api/publisher/{id}/": {
+      "get": {
+        "tags": [
+          "publisher"
+        ],
+        "operationId": "api_publisher_id_get",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "If-Modified-Since",
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublisherRead"
+                }
+              }
+            }
+          },
+          "304": {
+            "description": "Not modified"
+          }
+        }
+      }
+    },
+    "/api/issue/": {
+      "get": {
+        "tags": [
+          "issue"
+        ],
+        "operationId": "api_issue_get",
+        "parameters": [
+          {
+            "name": "alt_number",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "character_id",
+            "in": "query",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "cover_month",
+            "in": "query",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "cover_year",
+            "in": "query",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "cv_id",
+            "in": "query",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "foc_date",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          },
+          {
+            "name": "foc_date_range_after",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          },
+          {
+            "name": "foc_date_range_before",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          },
+          {
+            "name": "cover_date_range_after",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          },
+          {
+            "name": "cover_date_range_before",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          },
+          {
+            "name": "gcd_id",
+            "in": "query",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "imprint_id",
+            "in": "query",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "imprint_name",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "missing_cv_id",
+            "in": "query",
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "missing_gcd_id",
+            "in": "query",
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "modified_gt",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            }
+          },
+          {
+            "name": "number",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "publisher_id",
+            "in": "query",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "publisher_name",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "rating",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "series_alt_names",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "series_id",
+            "in": "query",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "series_name",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "series_q",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "series_volume",
+            "in": "query",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "series_year_began",
+            "in": "query",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "store_date",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          },
+          {
+            "name": "store_date_range_after",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          },
+          {
+            "name": "store_date_range_before",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          },
+          {
+            "name": "creator_id",
+            "in": "query",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "team_id",
+            "in": "query",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "universe_id",
+            "in": "query",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "desc_is_solicitation",
+            "in": "query",
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "sku",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "description": "Exact, main or variant cover"
+          },
+          {
+            "name": "upc",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "description": "Exact, main or variant cover"
+          },
+          {
+            "name": "upc_starts_with",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "description": "Main cover only; for 12-digit UPC-A barcode reads"
+          },
+          {
+            "name": "cover_hash",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "description": "Exact perceptual hash"
+          },
+          {
+            "name": "cover_hash_near",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "description": "16 hex chars from imagehash.phash(); results sorted closest first"
+          },
+          {
+            "name": "cover_hash_max_distance",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 20,
+              "default": 10
+            },
+            "description": "0-20, default 10; only used with cover_hash_near"
+          },
+          {
+            "name": "role_id",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "description": "One id or comma-separated ids"
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaginatedIssueListList"
+                }
+              }
+            }
+          }
+        },
+        "x-page-size": 100
+      }
+    },
+    "/api/issue/{id}/": {
+      "get": {
+        "tags": [
+          "issue"
+        ],
+        "operationId": "api_issue_id_get",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "If-Modified-Since",
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IssueRead"
+                }
+              }
+            }
+          },
+          "304": {
+            "description": "Not modified"
+          }
+        }
+      }
+    },
+    "/api/series/": {
+      "get": {
+        "tags": [
+          "series"
+        ],
+        "operationId": "api_series_get",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "alt_names",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "publisher_id",
+            "in": "query",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "publisher_name",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "imprint_id",
+            "in": "query",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "imprint_name",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "series_type_id",
+            "in": "query",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "series_type",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "language",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "volume",
+            "in": "query",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "year_began",
+            "in": "query",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "year_end",
+            "in": "query",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "modified_gt",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            }
+          },
+          {
+            "name": "cv_id",
+            "in": "query",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "gcd_id",
+            "in": "query",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "missing_cv_id",
+            "in": "query",
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "missing_gcd_id",
+            "in": "query",
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "creator_id",
+            "in": "query",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "character_id",
+            "in": "query",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "team_id",
+            "in": "query",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "universe_id",
+            "in": "query",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "role_id",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "description": "One id or comma-separated ids"
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "enum": [
+                1,
+                2,
+                3,
+                4
+              ]
+            },
+            "description": "1 Cancelled, 2 Completed, 3 Hiatus, 4 Ongoing"
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaginatedSeriesListList"
+                }
+              }
+            }
+          }
+        },
+        "x-page-size": 100
+      }
+    },
+    "/api/series/{id}/": {
+      "get": {
+        "tags": [
+          "series"
+        ],
+        "operationId": "api_series_id_get",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "If-Modified-Since",
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SeriesRead"
+                }
+              }
+            }
+          },
+          "304": {
+            "description": "Not modified"
+          }
+        }
+      }
+    },
+    "/api/series/{id}/issue_list/": {
+      "get": {
+        "tags": [
+          "series"
+        ],
+        "operationId": "api_series_id_issue_list_get",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "If-Modified-Since",
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaginatedIssueListList"
+                }
+              }
+            }
+          },
+          "304": {
+            "description": "Not modified"
+          }
+        },
+        "x-page-size": 100
+      }
+    },
+    "/api/publisher/{id}/series_list/": {
+      "get": {
+        "tags": [
+          "publisher"
+        ],
+        "operationId": "api_publisher_id_series_list_get",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaginatedSeriesListList"
+                }
+              }
+            }
+          }
+        },
+        "x-page-size": 100
+      }
+    },
+    "/api/role/": {
+      "get": {
+        "tags": [
+          "role"
+        ],
+        "operationId": "api_role_get",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "modified_gt",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaginatedRoleList"
+                }
+              }
+            }
+          }
+        },
+        "x-page-size": 100
+      }
+    },
+    "/api/series_type/": {
+      "get": {
+        "tags": [
+          "series_type"
+        ],
+        "operationId": "api_series_type_get",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "modified_gt",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaginatedSeriesTypeList"
+                }
+              }
+            }
+          }
+        },
+        "x-page-size": 100
+      }
+    },
+    "/api/schema/": {
+      "get": {
+        "tags": [
+          "schema"
+        ],
+        "operationId": "api_schema_get",
+        "summary": "OpenAPI schema; lists only what the caller may use",
+        "parameters": [
+          {
+            "name": "format",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "json",
+                "yaml"
+              ]
+            }
+          },
+          {
+            "name": "lang",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "en",
+                "it"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
+    "/api/collection/": {
+      "get": {
+        "tags": [
+          "collection"
+        ],
+        "operationId": "api_collection_get",
+        "parameters": [
+          {
+            "name": "book_format",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "PRINT",
+                "DIGITAL",
+                "BOTH"
+              ]
+            }
+          },
+          {
+            "name": "grade",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "10.0",
+                "9.9",
+                "9.8",
+                "9.6",
+                "9.4",
+                "9.2",
+                "9.0",
+                "8.5",
+                "8.0",
+                "7.5",
+                "7.0",
+                "6.5",
+                "6.0",
+                "5.5",
+                "5.0",
+                "4.5",
+                "4.0",
+                "3.5",
+                "3.0",
+                "2.5",
+                "2.0",
+                "1.8",
+                "1.5",
+                "1.0",
+                "0.5"
+              ]
+            }
+          },
+          {
+            "name": "grading_company",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "CGC",
+                "CBCS",
+                "PGX"
+              ]
+            }
+          },
+          {
+            "name": "purchase_date",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          },
+          {
+            "name": "purchase_date_gt",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          },
+          {
+            "name": "purchase_date_lt",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          },
+          {
+            "name": "purchase_date_gte",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          },
+          {
+            "name": "purchase_date_lte",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          },
+          {
+            "name": "purchase_store",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "storage_location",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "issue__series",
+            "in": "query",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "is_read",
+            "in": "query",
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "date_read",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          },
+          {
+            "name": "date_read_gt",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          },
+          {
+            "name": "date_read_lt",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          },
+          {
+            "name": "date_read_gte",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          },
+          {
+            "name": "date_read_lte",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          },
+          {
+            "name": "rating",
+            "in": "query",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "modified_gt",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaginatedCollectionListList"
+                }
+              }
+            }
+          }
+        },
+        "x-page-size": 100
+      }
+    },
+    "/api/collection/{id}/": {
+      "get": {
+        "tags": [
+          "collection"
+        ],
+        "operationId": "api_collection_id_get",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "If-Modified-Since",
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CollectionRead"
+                }
+              }
+            }
+          },
+          "304": {
+            "description": "Not modified"
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "collection"
+        ],
+        "operationId": "api_collection_id_put",
+        "summary": "Update rating only",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CollectionRatingUpdate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CollectionRatingUpdate"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "tags": [
+          "collection"
+        ],
+        "operationId": "api_collection_id_patch",
+        "summary": "Update rating only",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PatchedCollectionRatingUpdate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CollectionRatingUpdate"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "collection"
+        ],
+        "operationId": "api_collection_id_delete",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No content"
+          }
+        }
+      }
+    },
+    "/api/collection/add/": {
+      "post": {
+        "tags": [
+          "collection"
+        ],
+        "operationId": "api_collection_add_post",
+        "summary": "200 means already owned, left unchanged",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CollectionAddItem"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CollectionRead"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CollectionRead"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/collection/scrobble/": {
+      "post": {
+        "tags": [
+          "collection"
+        ],
+        "operationId": "api_collection_scrobble_post",
+        "summary": "Add a read date; creates the item if needed",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ScrobbleRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScrobbleResponse"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScrobbleResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/collection/stats/": {
+      "get": {
+        "tags": [
+          "collection"
+        ],
+        "operationId": "api_collection_stats_get",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CollectionStats"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/collection/missing_series/": {
+      "get": {
+        "tags": [
+          "collection"
+        ],
+        "operationId": "api_collection_missing_series_get",
+        "parameters": [
+          {
+            "name": "page",
+            "in": "query",
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaginatedMissingSeriesList"
+                }
+              }
+            }
+          }
+        },
+        "x-page-size": 100
+      }
+    },
+    "/api/collection/missing_issues/{series_id}/": {
+      "get": {
+        "tags": [
+          "collection"
+        ],
+        "operationId": "api_collection_missing_issues_series_id_get",
+        "parameters": [
+          {
+            "name": "series_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaginatedMissingIssueList"
+                }
+              }
+            }
+          }
+        },
+        "x-page-size": 100
+      }
+    },
+    "/api/pull_list/": {
+      "get": {
+        "tags": [
+          "pull_list"
+        ],
+        "operationId": "api_pull_list_get",
+        "parameters": [
+          {
+            "name": "page",
+            "in": "query",
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaginatedPullListReadList"
+                }
+              }
+            }
+          }
+        },
+        "x-page-size": 100
+      }
+    },
+    "/api/pull_list/{id}/": {
+      "get": {
+        "tags": [
+          "pull_list"
+        ],
+        "operationId": "api_pull_list_id_get",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "If-Modified-Since",
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PullListRead"
+                }
+              }
+            }
+          },
+          "304": {
+            "description": "Not modified"
+          }
+        }
+      }
+    },
+    "/api/pull_list/series/": {
+      "get": {
+        "tags": [
+          "pull_list"
+        ],
+        "operationId": "api_pull_list_series_get",
+        "parameters": [
+          {
+            "name": "page",
+            "in": "query",
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaginatedPullListSeriesList"
+                }
+              }
+            }
+          }
+        },
+        "x-page-size": 100
+      }
+    },
+    "/api/pull_list/issues/": {
+      "get": {
+        "tags": [
+          "pull_list"
+        ],
+        "operationId": "api_pull_list_issues_get",
+        "parameters": [
+          {
+            "name": "store_date_after",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          },
+          {
+            "name": "store_date_before",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaginatedPullListIssueList"
+                }
+              }
+            }
+          }
+        },
+        "x-page-size": 100
+      }
+    },
+    "/api/pull_list/series/add/": {
+      "post": {
+        "tags": [
+          "pull_list"
+        ],
+        "operationId": "api_pull_list_series_add_post",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PullListAddSeries"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PullListSeries"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PullListSeries"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/pull_list/series/{series_pk}/remove/": {
+      "delete": {
+        "tags": [
+          "pull_list"
+        ],
+        "operationId": "api_pull_list_series_series_pk_remove_delete",
+        "parameters": [
+          {
+            "name": "series_pk",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No content"
+          }
+        }
+      }
+    },
+    "/api/wish_list/": {
+      "get": {
+        "tags": [
+          "wish_list"
+        ],
+        "operationId": "api_wish_list_get",
+        "parameters": [
+          {
+            "name": "page",
+            "in": "query",
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaginatedWishListList"
+                }
+              }
+            }
+          }
+        },
+        "x-page-size": 100
+      }
+    },
+    "/api/wish_list/{id}/": {
+      "get": {
+        "tags": [
+          "wish_list"
+        ],
+        "operationId": "api_wish_list_id_get",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "If-Modified-Since",
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WishList"
+                }
+              }
+            }
+          },
+          "304": {
+            "description": "Not modified"
+          }
+        }
+      }
+    },
+    "/api/wish_list/items/": {
+      "get": {
+        "tags": [
+          "wish_list"
+        ],
+        "operationId": "api_wish_list_items_get",
+        "parameters": [
+          {
+            "name": "page",
+            "in": "query",
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaginatedWishListItemListList"
+                }
+              }
+            }
+          }
+        },
+        "x-page-size": 100
+      }
+    },
+    "/api/wish_list/items/add/": {
+      "post": {
+        "tags": [
+          "wish_list"
+        ],
+        "operationId": "api_wish_list_items_add_post",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WishListAddItem"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WishListItemRead"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WishListItemRead"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/wish_list/items/{item_pk}/acquire/": {
+      "post": {
+        "tags": [
+          "wish_list"
+        ],
+        "operationId": "api_wish_list_items_item_pk_acquire_post",
+        "parameters": [
+          {
+            "name": "item_pk",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AcquireWishListItem"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AcquireResult"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/wish_list/items/{item_pk}/remove/": {
+      "delete": {
+        "tags": [
+          "wish_list"
+        ],
+        "operationId": "api_wish_list_items_item_pk_remove_delete",
+        "parameters": [
+          {
+            "name": "item_pk",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No content"
+          }
+        }
+      }
+    },
+    "/api/reading_list/": {
+      "get": {
+        "tags": [
+          "reading_list"
+        ],
+        "operationId": "api_reading_list_get",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "user",
+            "in": "query",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "username",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "publisher",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "is_private",
+            "in": "query",
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "average_rating__gte",
+            "in": "query",
+            "schema": {
+              "type": "number"
+            }
+          },
+          {
+            "name": "modified_gt",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            }
+          },
+          {
+            "name": "list_type",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "CREATOR",
+                "EVENT",
+                "STORY",
+                "CHARACTERS",
+                "TEAMS",
+                "MASTER"
+              ]
+            }
+          },
+          {
+            "name": "attribution_source",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "CBRO",
+                "CMRO",
+                "CBH",
+                "CBT",
+                "MG",
+                "HTLC",
+                "LOCG",
+                "OTHER"
+              ]
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaginatedReadingListListList"
+                }
+              }
+            }
+          }
+        },
+        "x-page-size": 50
+      }
+    },
+    "/api/reading_list/{id}/": {
+      "get": {
+        "tags": [
+          "reading_list"
+        ],
+        "operationId": "api_reading_list_id_get",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "If-Modified-Since",
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReadingListRead"
+                }
+              }
+            }
+          },
+          "304": {
+            "description": "Not modified"
+          }
+        }
+      }
+    },
+    "/api/reading_list/{id}/items/": {
+      "get": {
+        "tags": [
+          "reading_list"
+        ],
+        "operationId": "api_reading_list_id_items_get",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "If-Modified-Since",
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaginatedReadingListItemList"
+                }
+              }
+            }
+          },
+          "304": {
+            "description": "Not modified"
+          }
+        },
+        "x-page-size": 50
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "token": {
+        "type": "http",
+        "scheme": "bearer"
+      },
+      "basic": {
+        "type": "http",
+        "scheme": "basic"
+      }
+    },
+    "schemas": {
+      "AcquireResult": {
+        "type": "object",
+        "required": [
+          "wish_list_item_id",
+          "collection_item_id",
+          "created",
+          "status"
+        ],
+        "properties": {
+          "wish_list_item_id": {
+            "type": "integer"
+          },
+          "collection_item_id": {
+            "type": "integer"
+          },
+          "created": {
+            "type": "boolean"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "Wanted",
+              "Found",
+              "Acquired"
+            ]
+          }
+        }
+      },
+      "AcquireWishListItem": {
+        "type": "object",
+        "required": [],
+        "properties": {
+          "purchase_date": {
+            "type": "string",
+            "format": "date",
+            "nullable": true
+          },
+          "purchase_price": {
+            "type": "string",
+            "format": "decimal",
+            "nullable": true
+          },
+          "purchase_price_currency": {
+            "type": "string",
+            "enum": [
+              "USD",
+              "GBP",
+              "EUR",
+              "ITL"
+            ],
+            "default": "USD"
+          },
+          "purchase_store": {
+            "type": "string"
+          },
+          "notes": {
+            "type": "string"
+          }
+        }
+      },
+      "ArcList": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "modified"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          },
+          "modified": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "ArcRead": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "desc",
+          "image",
+          "cv_id",
+          "gcd_id",
+          "resource_url",
+          "modified",
+          "attribution"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          },
+          "desc": {
+            "type": "string"
+          },
+          "image": {
+            "type": "string",
+            "format": "uri",
+            "nullable": true
+          },
+          "cv_id": {
+            "type": "integer",
+            "nullable": true
+          },
+          "gcd_id": {
+            "type": "integer",
+            "nullable": true
+          },
+          "resource_url": {
+            "type": "string",
+            "format": "uri"
+          },
+          "modified": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "attribution": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Attribution"
+            }
+          }
+        }
+      },
+      "AssociatedSeries": {
+        "type": "object",
+        "required": [
+          "id",
+          "series"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "series": {
+            "type": "string"
+          }
+        }
+      },
+      "Attribution": {
+        "type": "object",
+        "required": [
+          "source",
+          "url"
+        ],
+        "properties": {
+          "source": {
+            "type": "string",
+            "enum": [
+              "Marvel",
+              "Wikipedia",
+              "Grand Comics Database",
+              "DC"
+            ]
+          },
+          "url": {
+            "type": "string",
+            "format": "uri"
+          }
+        }
+      },
+      "BasicImprint": {
+        "type": "object",
+        "required": [
+          "id",
+          "name"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
+      "BasicPublisher": {
+        "type": "object",
+        "required": [
+          "id",
+          "name"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
+      "CharacterList": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "modified"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          },
+          "modified": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "CharacterRead": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "desc",
+          "image",
+          "alias",
+          "creators",
+          "teams",
+          "universes",
+          "cv_id",
+          "gcd_id",
+          "resource_url",
+          "modified",
+          "attribution"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          },
+          "desc": {
+            "type": "string"
+          },
+          "image": {
+            "type": "string",
+            "format": "uri",
+            "nullable": true
+          },
+          "alias": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "creators": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CreatorList"
+            }
+          },
+          "teams": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TeamList"
+            }
+          },
+          "universes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/UniverseList"
+            }
+          },
+          "cv_id": {
+            "type": "integer",
+            "nullable": true
+          },
+          "gcd_id": {
+            "type": "integer",
+            "nullable": true
+          },
+          "resource_url": {
+            "type": "string",
+            "format": "uri"
+          },
+          "modified": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "attribution": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Attribution"
+            }
+          }
+        }
+      },
+      "CollectionAddItem": {
+        "type": "object",
+        "required": [
+          "issue_id"
+        ],
+        "properties": {
+          "issue_id": {
+            "type": "integer"
+          },
+          "quantity": {
+            "type": "integer"
+          },
+          "book_format": {
+            "type": "string",
+            "enum": [
+              "PRINT",
+              "DIGITAL",
+              "BOTH"
+            ],
+            "default": "PRINT"
+          },
+          "grade": {
+            "type": "string",
+            "format": "decimal",
+            "nullable": true
+          },
+          "grading_company": {
+            "type": "string",
+            "enum": [
+              "",
+              "CGC",
+              "CBCS",
+              "PGX"
+            ]
+          },
+          "purchase_date": {
+            "type": "string",
+            "format": "date",
+            "nullable": true
+          },
+          "purchase_price": {
+            "type": "string",
+            "format": "decimal",
+            "nullable": true
+          },
+          "purchase_price_currency": {
+            "type": "string",
+            "enum": [
+              "USD",
+              "GBP",
+              "EUR",
+              "ITL"
+            ],
+            "default": "USD"
+          },
+          "purchase_store": {
+            "type": "string"
+          },
+          "storage_location": {
+            "type": "string"
+          },
+          "notes": {
+            "type": "string"
+          }
+        }
+      },
+      "CollectionIssue": {
+        "type": "object",
+        "required": [
+          "id",
+          "series",
+          "number",
+          "cover_date",
+          "store_date",
+          "modified"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "series": {
+            "$ref": "#/components/schemas/IssueListSeries"
+          },
+          "number": {
+            "type": "string"
+          },
+          "cover_date": {
+            "type": "string",
+            "format": "date"
+          },
+          "store_date": {
+            "type": "string",
+            "format": "date",
+            "nullable": true
+          },
+          "modified": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "CollectionList": {
+        "type": "object",
+        "required": [
+          "id",
+          "user",
+          "issue",
+          "quantity",
+          "book_format",
+          "grade",
+          "grading_company",
+          "purchase_date",
+          "is_read",
+          "read_dates",
+          "read_count",
+          "rating",
+          "modified"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "user": {
+            "$ref": "#/components/schemas/User"
+          },
+          "issue": {
+            "$ref": "#/components/schemas/CollectionIssue"
+          },
+          "quantity": {
+            "type": "integer"
+          },
+          "book_format": {
+            "type": "string"
+          },
+          "grade": {
+            "type": "string",
+            "format": "decimal",
+            "nullable": true
+          },
+          "grading_company": {
+            "type": "string"
+          },
+          "purchase_date": {
+            "type": "string",
+            "format": "date",
+            "nullable": true
+          },
+          "is_read": {
+            "type": "boolean"
+          },
+          "read_dates": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReadDate"
+            }
+          },
+          "read_count": {
+            "type": "integer"
+          },
+          "rating": {
+            "type": "integer",
+            "nullable": true
+          },
+          "modified": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "CollectionRatingUpdate": {
+        "type": "object",
+        "required": [
+          "id",
+          "rating",
+          "modified"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "rating": {
+            "type": "integer",
+            "nullable": true
+          },
+          "modified": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "CollectionRead": {
+        "type": "object",
+        "required": [
+          "id",
+          "user",
+          "issue",
+          "quantity",
+          "book_format",
+          "grade",
+          "grading_company",
+          "purchase_date",
+          "purchase_price",
+          "purchase_store",
+          "storage_location",
+          "notes",
+          "date_read",
+          "resource_url",
+          "created_on",
+          "is_read",
+          "read_dates",
+          "read_count",
+          "rating",
+          "modified"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "user": {
+            "$ref": "#/components/schemas/User"
+          },
+          "issue": {
+            "$ref": "#/components/schemas/CollectionIssue"
+          },
+          "quantity": {
+            "type": "integer"
+          },
+          "book_format": {
+            "type": "string"
+          },
+          "grade": {
+            "type": "string",
+            "format": "decimal",
+            "nullable": true
+          },
+          "grading_company": {
+            "type": "string"
+          },
+          "purchase_date": {
+            "type": "string",
+            "format": "date",
+            "nullable": true
+          },
+          "purchase_price": {
+            "type": "string",
+            "format": "decimal",
+            "nullable": true
+          },
+          "purchase_store": {
+            "type": "string"
+          },
+          "storage_location": {
+            "type": "string"
+          },
+          "notes": {
+            "type": "string"
+          },
+          "date_read": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "resource_url": {
+            "type": "string",
+            "format": "uri"
+          },
+          "created_on": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "is_read": {
+            "type": "boolean"
+          },
+          "read_dates": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReadDate"
+            }
+          },
+          "read_count": {
+            "type": "integer"
+          },
+          "rating": {
+            "type": "integer",
+            "nullable": true
+          },
+          "modified": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "CollectionStats": {
+        "type": "object",
+        "required": [
+          "total_items",
+          "total_quantity",
+          "total_value",
+          "read_count",
+          "unread_count",
+          "by_format"
+        ],
+        "properties": {
+          "total_items": {
+            "type": "integer"
+          },
+          "total_quantity": {
+            "type": "integer"
+          },
+          "total_value": {
+            "type": "string",
+            "format": "decimal"
+          },
+          "read_count": {
+            "type": "integer"
+          },
+          "unread_count": {
+            "type": "integer"
+          },
+          "by_format": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FormatCount"
+            }
+          }
+        }
+      },
+      "CreatorList": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "modified"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          },
+          "modified": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "CreatorRead": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "desc",
+          "image",
+          "alias",
+          "birth",
+          "death",
+          "cv_id",
+          "gcd_id",
+          "resource_url",
+          "modified",
+          "attribution"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          },
+          "desc": {
+            "type": "string"
+          },
+          "image": {
+            "type": "string",
+            "format": "uri",
+            "nullable": true
+          },
+          "alias": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "birth": {
+            "type": "string",
+            "format": "date",
+            "nullable": true
+          },
+          "death": {
+            "type": "string",
+            "format": "date",
+            "nullable": true
+          },
+          "cv_id": {
+            "type": "integer",
+            "nullable": true
+          },
+          "gcd_id": {
+            "type": "integer",
+            "nullable": true
+          },
+          "resource_url": {
+            "type": "string",
+            "format": "uri"
+          },
+          "modified": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "attribution": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Attribution"
+            }
+          }
+        }
+      },
+      "CreditRead": {
+        "type": "object",
+        "required": [
+          "id",
+          "creator",
+          "role"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer",
+            "description": "Creator id"
+          },
+          "creator": {
+            "type": "string",
+            "description": "Creator name"
+          },
+          "role": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Role"
+            }
+          }
+        }
+      },
+      "FormatCount": {
+        "type": "object",
+        "required": [
+          "book_format",
+          "count"
+        ],
+        "properties": {
+          "book_format": {
+            "type": "string"
+          },
+          "count": {
+            "type": "integer"
+          }
+        }
+      },
+      "Genre": {
+        "type": "object",
+        "required": [
+          "id",
+          "name"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
+      "ImprintList": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "modified"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          },
+          "modified": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "ImprintRead": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "desc",
+          "image",
+          "publisher",
+          "founded",
+          "cv_id",
+          "gcd_id",
+          "resource_url",
+          "modified",
+          "attribution"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          },
+          "desc": {
+            "type": "string"
+          },
+          "image": {
+            "type": "string",
+            "format": "uri",
+            "nullable": true
+          },
+          "publisher": {
+            "$ref": "#/components/schemas/BasicPublisher"
+          },
+          "founded": {
+            "type": "integer",
+            "nullable": true
+          },
+          "cv_id": {
+            "type": "integer",
+            "nullable": true
+          },
+          "gcd_id": {
+            "type": "integer",
+            "nullable": true
+          },
+          "resource_url": {
+            "type": "string",
+            "format": "uri"
+          },
+          "modified": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "attribution": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Attribution"
+            }
+          }
+        }
+      },
+      "IssueList": {
+        "type": "object",
+        "required": [
+          "id",
+          "series",
+          "number",
+          "issue",
+          "cover_date",
+          "store_date",
+          "image",
+          "cover_hash",
+          "modified"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "series": {
+            "$ref": "#/components/schemas/IssueListSeries"
+          },
+          "number": {
+            "type": "string"
+          },
+          "issue": {
+            "type": "string"
+          },
+          "cover_date": {
+            "type": "string",
+            "format": "date"
+          },
+          "store_date": {
+            "type": "string",
+            "format": "date",
+            "nullable": true
+          },
+          "image": {
+            "type": "string",
+            "format": "uri",
+            "nullable": true
+          },
+          "cover_hash": {
+            "type": "string"
+          },
+          "modified": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "IssueListSeries": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "volume",
+          "year_began"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          },
+          "volume": {
+            "type": "integer"
+          },
+          "year_began": {
+            "type": "integer"
+          }
+        }
+      },
+      "IssueRead": {
+        "type": "object",
+        "required": [
+          "id",
+          "publisher",
+          "imprint",
+          "series",
+          "number",
+          "alt_number",
+          "title",
+          "name",
+          "cover_date",
+          "store_date",
+          "foc_date",
+          "price",
+          "price_currency",
+          "rating",
+          "sku",
+          "isbn",
+          "upc",
+          "page",
+          "desc",
+          "desc_is_solicitation",
+          "image",
+          "cover_hash",
+          "average_rating",
+          "rating_count",
+          "arcs",
+          "credits",
+          "characters",
+          "teams",
+          "universes",
+          "reprints",
+          "variants",
+          "cv_id",
+          "gcd_id",
+          "resource_url",
+          "modified",
+          "attribution"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "publisher": {
+            "$ref": "#/components/schemas/BasicPublisher"
+          },
+          "imprint": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/BasicImprint"
+              }
+            ],
+            "nullable": true
+          },
+          "series": {
+            "$ref": "#/components/schemas/IssueSeries"
+          },
+          "number": {
+            "type": "string"
+          },
+          "alt_number": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string",
+            "description": "Collection title"
+          },
+          "name": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Story titles"
+          },
+          "cover_date": {
+            "type": "string",
+            "format": "date"
+          },
+          "store_date": {
+            "type": "string",
+            "format": "date",
+            "nullable": true
+          },
+          "foc_date": {
+            "type": "string",
+            "format": "date",
+            "nullable": true
+          },
+          "price": {
+            "type": "string",
+            "format": "decimal",
+            "nullable": true
+          },
+          "price_currency": {
+            "type": "string"
+          },
+          "rating": {
+            "$ref": "#/components/schemas/Rating"
+          },
+          "sku": {
+            "type": "string"
+          },
+          "isbn": {
+            "type": "string"
+          },
+          "upc": {
+            "type": "string"
+          },
+          "page": {
+            "type": "integer",
+            "nullable": true,
+            "description": "Page count"
+          },
+          "desc": {
+            "type": "string"
+          },
+          "desc_is_solicitation": {
+            "type": "boolean"
+          },
+          "image": {
+            "type": "string",
+            "format": "uri",
+            "nullable": true
+          },
+          "cover_hash": {
+            "type": "string"
+          },
+          "average_rating": {
+            "type": "number",
+            "nullable": true
+          },
+          "rating_count": {
+            "type": "integer"
+          },
+          "arcs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ArcList"
+            }
+          },
+          "credits": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CreditRead"
+            }
+          },
+          "characters": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CharacterList"
+            }
+          },
+          "teams": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TeamList"
+            }
+          },
+          "universes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/UniverseList"
+            }
+          },
+          "reprints": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Reprint"
+            }
+          },
+          "variants": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/VariantsIssue"
+            }
+          },
+          "cv_id": {
+            "type": "integer",
+            "nullable": true
+          },
+          "gcd_id": {
+            "type": "integer",
+            "nullable": true
+          },
+          "resource_url": {
+            "type": "string",
+            "format": "uri"
+          },
+          "modified": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "attribution": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Attribution"
+            }
+          }
+        }
+      },
+      "IssueSeries": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "alt_names",
+          "sort_name",
+          "volume",
+          "year_began",
+          "series_type",
+          "genres",
+          "language"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          },
+          "alt_names": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "sort_name": {
+            "type": "string"
+          },
+          "volume": {
+            "type": "integer"
+          },
+          "year_began": {
+            "type": "integer"
+          },
+          "series_type": {
+            "$ref": "#/components/schemas/SeriesType"
+          },
+          "genres": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Genre"
+            }
+          },
+          "language": {
+            "type": "string"
+          }
+        }
+      },
+      "MissingIssue": {
+        "type": "object",
+        "required": [
+          "id",
+          "series",
+          "number",
+          "cover_date",
+          "store_date"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "series": {
+            "$ref": "#/components/schemas/IssueListSeries"
+          },
+          "number": {
+            "type": "string"
+          },
+          "cover_date": {
+            "type": "string",
+            "format": "date"
+          },
+          "store_date": {
+            "type": "string",
+            "format": "date",
+            "nullable": true
+          }
+        }
+      },
+      "MissingSeries": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "sort_name",
+          "year_began",
+          "year_end",
+          "publisher",
+          "series_type",
+          "total_issues",
+          "owned_issues",
+          "missing_count",
+          "completion_percentage"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          },
+          "sort_name": {
+            "type": "string"
+          },
+          "year_began": {
+            "type": "integer"
+          },
+          "year_end": {
+            "type": "integer",
+            "nullable": true
+          },
+          "publisher": {
+            "$ref": "#/components/schemas/BasicPublisher"
+          },
+          "series_type": {
+            "$ref": "#/components/schemas/SeriesType"
+          },
+          "total_issues": {
+            "type": "integer"
+          },
+          "owned_issues": {
+            "type": "integer"
+          },
+          "missing_count": {
+            "type": "integer"
+          },
+          "completion_percentage": {
+            "type": "number"
+          }
+        }
+      },
+      "PaginatedArcListList": {
+        "type": "object",
+        "required": [
+          "count",
+          "next",
+          "previous",
+          "results"
+        ],
+        "properties": {
+          "count": {
+            "type": "integer"
+          },
+          "next": {
+            "type": "string",
+            "format": "uri",
+            "nullable": true
+          },
+          "previous": {
+            "type": "string",
+            "format": "uri",
+            "nullable": true
+          },
+          "results": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ArcList"
+            }
+          }
+        }
+      },
+      "PaginatedCharacterListList": {
+        "type": "object",
+        "required": [
+          "count",
+          "next",
+          "previous",
+          "results"
+        ],
+        "properties": {
+          "count": {
+            "type": "integer"
+          },
+          "next": {
+            "type": "string",
+            "format": "uri",
+            "nullable": true
+          },
+          "previous": {
+            "type": "string",
+            "format": "uri",
+            "nullable": true
+          },
+          "results": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CharacterList"
+            }
+          }
+        }
+      },
+      "PaginatedCollectionListList": {
+        "type": "object",
+        "required": [
+          "count",
+          "next",
+          "previous",
+          "results"
+        ],
+        "properties": {
+          "count": {
+            "type": "integer"
+          },
+          "next": {
+            "type": "string",
+            "format": "uri",
+            "nullable": true
+          },
+          "previous": {
+            "type": "string",
+            "format": "uri",
+            "nullable": true
+          },
+          "results": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CollectionList"
+            }
+          }
+        }
+      },
+      "PaginatedCreatorListList": {
+        "type": "object",
+        "required": [
+          "count",
+          "next",
+          "previous",
+          "results"
+        ],
+        "properties": {
+          "count": {
+            "type": "integer"
+          },
+          "next": {
+            "type": "string",
+            "format": "uri",
+            "nullable": true
+          },
+          "previous": {
+            "type": "string",
+            "format": "uri",
+            "nullable": true
+          },
+          "results": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CreatorList"
+            }
+          }
+        }
+      },
+      "PaginatedImprintListList": {
+        "type": "object",
+        "required": [
+          "count",
+          "next",
+          "previous",
+          "results"
+        ],
+        "properties": {
+          "count": {
+            "type": "integer"
+          },
+          "next": {
+            "type": "string",
+            "format": "uri",
+            "nullable": true
+          },
+          "previous": {
+            "type": "string",
+            "format": "uri",
+            "nullable": true
+          },
+          "results": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ImprintList"
+            }
+          }
+        }
+      },
+      "PaginatedIssueListList": {
+        "type": "object",
+        "required": [
+          "count",
+          "next",
+          "previous",
+          "results"
+        ],
+        "properties": {
+          "count": {
+            "type": "integer"
+          },
+          "next": {
+            "type": "string",
+            "format": "uri",
+            "nullable": true
+          },
+          "previous": {
+            "type": "string",
+            "format": "uri",
+            "nullable": true
+          },
+          "results": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/IssueList"
+            }
+          }
+        }
+      },
+      "PaginatedMissingIssueList": {
+        "type": "object",
+        "required": [
+          "count",
+          "next",
+          "previous",
+          "results"
+        ],
+        "properties": {
+          "count": {
+            "type": "integer"
+          },
+          "next": {
+            "type": "string",
+            "format": "uri",
+            "nullable": true
+          },
+          "previous": {
+            "type": "string",
+            "format": "uri",
+            "nullable": true
+          },
+          "results": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MissingIssue"
+            }
+          }
+        }
+      },
+      "PaginatedMissingSeriesList": {
+        "type": "object",
+        "required": [
+          "count",
+          "next",
+          "previous",
+          "results"
+        ],
+        "properties": {
+          "count": {
+            "type": "integer"
+          },
+          "next": {
+            "type": "string",
+            "format": "uri",
+            "nullable": true
+          },
+          "previous": {
+            "type": "string",
+            "format": "uri",
+            "nullable": true
+          },
+          "results": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MissingSeries"
+            }
+          }
+        }
+      },
+      "PaginatedPublisherListList": {
+        "type": "object",
+        "required": [
+          "count",
+          "next",
+          "previous",
+          "results"
+        ],
+        "properties": {
+          "count": {
+            "type": "integer"
+          },
+          "next": {
+            "type": "string",
+            "format": "uri",
+            "nullable": true
+          },
+          "previous": {
+            "type": "string",
+            "format": "uri",
+            "nullable": true
+          },
+          "results": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PublisherList"
+            }
+          }
+        }
+      },
+      "PaginatedPullListIssueList": {
+        "type": "object",
+        "required": [
+          "count",
+          "next",
+          "previous",
+          "results"
+        ],
+        "properties": {
+          "count": {
+            "type": "integer"
+          },
+          "next": {
+            "type": "string",
+            "format": "uri",
+            "nullable": true
+          },
+          "previous": {
+            "type": "string",
+            "format": "uri",
+            "nullable": true
+          },
+          "results": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PullListIssue"
+            }
+          }
+        }
+      },
+      "PaginatedPullListReadList": {
+        "type": "object",
+        "required": [
+          "count",
+          "next",
+          "previous",
+          "results"
+        ],
+        "properties": {
+          "count": {
+            "type": "integer"
+          },
+          "next": {
+            "type": "string",
+            "format": "uri",
+            "nullable": true
+          },
+          "previous": {
+            "type": "string",
+            "format": "uri",
+            "nullable": true
+          },
+          "results": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PullListRead"
+            }
+          }
+        }
+      },
+      "PaginatedPullListSeriesList": {
+        "type": "object",
+        "required": [
+          "count",
+          "next",
+          "previous",
+          "results"
+        ],
+        "properties": {
+          "count": {
+            "type": "integer"
+          },
+          "next": {
+            "type": "string",
+            "format": "uri",
+            "nullable": true
+          },
+          "previous": {
+            "type": "string",
+            "format": "uri",
+            "nullable": true
+          },
+          "results": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PullListSeries"
+            }
+          }
+        }
+      },
+      "PaginatedReadingListItemList": {
+        "type": "object",
+        "required": [
+          "count",
+          "next",
+          "previous",
+          "results"
+        ],
+        "properties": {
+          "count": {
+            "type": "integer"
+          },
+          "next": {
+            "type": "string",
+            "format": "uri",
+            "nullable": true
+          },
+          "previous": {
+            "type": "string",
+            "format": "uri",
+            "nullable": true
+          },
+          "results": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReadingListItem"
+            }
+          }
+        }
+      },
+      "PaginatedReadingListListList": {
+        "type": "object",
+        "required": [
+          "count",
+          "next",
+          "previous",
+          "results"
+        ],
+        "properties": {
+          "count": {
+            "type": "integer"
+          },
+          "next": {
+            "type": "string",
+            "format": "uri",
+            "nullable": true
+          },
+          "previous": {
+            "type": "string",
+            "format": "uri",
+            "nullable": true
+          },
+          "results": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReadingListList"
+            }
+          }
+        }
+      },
+      "PaginatedRoleList": {
+        "type": "object",
+        "required": [
+          "count",
+          "next",
+          "previous",
+          "results"
+        ],
+        "properties": {
+          "count": {
+            "type": "integer"
+          },
+          "next": {
+            "type": "string",
+            "format": "uri",
+            "nullable": true
+          },
+          "previous": {
+            "type": "string",
+            "format": "uri",
+            "nullable": true
+          },
+          "results": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Role"
+            }
+          }
+        }
+      },
+      "PaginatedSeriesListList": {
+        "type": "object",
+        "required": [
+          "count",
+          "next",
+          "previous",
+          "results"
+        ],
+        "properties": {
+          "count": {
+            "type": "integer"
+          },
+          "next": {
+            "type": "string",
+            "format": "uri",
+            "nullable": true
+          },
+          "previous": {
+            "type": "string",
+            "format": "uri",
+            "nullable": true
+          },
+          "results": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SeriesList"
+            }
+          }
+        }
+      },
+      "PaginatedSeriesTypeList": {
+        "type": "object",
+        "required": [
+          "count",
+          "next",
+          "previous",
+          "results"
+        ],
+        "properties": {
+          "count": {
+            "type": "integer"
+          },
+          "next": {
+            "type": "string",
+            "format": "uri",
+            "nullable": true
+          },
+          "previous": {
+            "type": "string",
+            "format": "uri",
+            "nullable": true
+          },
+          "results": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SeriesType"
+            }
+          }
+        }
+      },
+      "PaginatedTeamListList": {
+        "type": "object",
+        "required": [
+          "count",
+          "next",
+          "previous",
+          "results"
+        ],
+        "properties": {
+          "count": {
+            "type": "integer"
+          },
+          "next": {
+            "type": "string",
+            "format": "uri",
+            "nullable": true
+          },
+          "previous": {
+            "type": "string",
+            "format": "uri",
+            "nullable": true
+          },
+          "results": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TeamList"
+            }
+          }
+        }
+      },
+      "PaginatedUniverseListList": {
+        "type": "object",
+        "required": [
+          "count",
+          "next",
+          "previous",
+          "results"
+        ],
+        "properties": {
+          "count": {
+            "type": "integer"
+          },
+          "next": {
+            "type": "string",
+            "format": "uri",
+            "nullable": true
+          },
+          "previous": {
+            "type": "string",
+            "format": "uri",
+            "nullable": true
+          },
+          "results": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/UniverseList"
+            }
+          }
+        }
+      },
+      "PaginatedWishListItemListList": {
+        "type": "object",
+        "required": [
+          "count",
+          "next",
+          "previous",
+          "results"
+        ],
+        "properties": {
+          "count": {
+            "type": "integer"
+          },
+          "next": {
+            "type": "string",
+            "format": "uri",
+            "nullable": true
+          },
+          "previous": {
+            "type": "string",
+            "format": "uri",
+            "nullable": true
+          },
+          "results": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WishListItemList"
+            }
+          }
+        }
+      },
+      "PaginatedWishListList": {
+        "type": "object",
+        "required": [
+          "count",
+          "next",
+          "previous",
+          "results"
+        ],
+        "properties": {
+          "count": {
+            "type": "integer"
+          },
+          "next": {
+            "type": "string",
+            "format": "uri",
+            "nullable": true
+          },
+          "previous": {
+            "type": "string",
+            "format": "uri",
+            "nullable": true
+          },
+          "results": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WishList"
+            }
+          }
+        }
+      },
+      "PatchedCollectionRatingUpdate": {
+        "type": "object",
+        "required": [],
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "rating": {
+            "type": "integer",
+            "nullable": true
+          },
+          "modified": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "PublisherList": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "modified"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          },
+          "modified": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "PublisherRead": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "desc",
+          "image",
+          "alt_names",
+          "founded",
+          "country",
+          "cv_id",
+          "gcd_id",
+          "resource_url",
+          "modified",
+          "attribution"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          },
+          "desc": {
+            "type": "string"
+          },
+          "image": {
+            "type": "string",
+            "format": "uri",
+            "nullable": true
+          },
+          "alt_names": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "founded": {
+            "type": "integer",
+            "nullable": true
+          },
+          "country": {
+            "type": "string"
+          },
+          "cv_id": {
+            "type": "integer",
+            "nullable": true
+          },
+          "gcd_id": {
+            "type": "integer",
+            "nullable": true
+          },
+          "resource_url": {
+            "type": "string",
+            "format": "uri"
+          },
+          "modified": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "attribution": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Attribution"
+            }
+          }
+        }
+      },
+      "PullListAddSeries": {
+        "type": "object",
+        "required": [
+          "series_id"
+        ],
+        "properties": {
+          "series_id": {
+            "type": "integer"
+          }
+        }
+      },
+      "PullListIssue": {
+        "type": "object",
+        "required": [
+          "id",
+          "series",
+          "number",
+          "issue",
+          "cover_date",
+          "store_date",
+          "image",
+          "modified"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "series": {
+            "$ref": "#/components/schemas/IssueListSeries"
+          },
+          "number": {
+            "type": "string"
+          },
+          "issue": {
+            "type": "string"
+          },
+          "cover_date": {
+            "type": "string",
+            "format": "date"
+          },
+          "store_date": {
+            "type": "string",
+            "format": "date",
+            "nullable": true
+          },
+          "image": {
+            "type": "string",
+            "format": "uri",
+            "nullable": true
+          },
+          "modified": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "PullListRead": {
+        "type": "object",
+        "required": [
+          "id",
+          "series_count",
+          "series_url",
+          "modified"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "series_count": {
+            "type": "integer"
+          },
+          "series_url": {
+            "type": "string",
+            "format": "uri"
+          },
+          "modified": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "PullListSeries": {
+        "type": "object",
+        "required": [
+          "id",
+          "series",
+          "added_on"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "series": {
+            "$ref": "#/components/schemas/PullListSeriesInfo"
+          },
+          "added_on": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "PullListSeriesInfo": {
+        "type": "object",
+        "required": [
+          "id",
+          "series",
+          "year_began",
+          "year_end",
+          "volume",
+          "modified"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "series": {
+            "type": "string"
+          },
+          "year_began": {
+            "type": "integer"
+          },
+          "year_end": {
+            "type": "integer",
+            "nullable": true
+          },
+          "volume": {
+            "type": "integer"
+          },
+          "modified": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "Rating": {
+        "type": "object",
+        "required": [
+          "id",
+          "name"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
+      "ReadDate": {
+        "type": "object",
+        "required": [
+          "id",
+          "read_date",
+          "created_on"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "read_date": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "created_on": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "ReadingListIssue": {
+        "type": "object",
+        "required": [
+          "id",
+          "series",
+          "number",
+          "cover_date",
+          "store_date",
+          "cv_id",
+          "gcd_id",
+          "modified"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "series": {
+            "$ref": "#/components/schemas/IssueListSeries"
+          },
+          "number": {
+            "type": "string"
+          },
+          "cover_date": {
+            "type": "string",
+            "format": "date"
+          },
+          "store_date": {
+            "type": "string",
+            "format": "date",
+            "nullable": true
+          },
+          "cv_id": {
+            "type": "integer",
+            "nullable": true
+          },
+          "gcd_id": {
+            "type": "integer",
+            "nullable": true
+          },
+          "modified": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "ReadingListItem": {
+        "type": "object",
+        "required": [
+          "id",
+          "issue",
+          "order",
+          "issue_type"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "issue": {
+            "$ref": "#/components/schemas/ReadingListIssue"
+          },
+          "order": {
+            "type": "integer"
+          },
+          "issue_type": {
+            "type": "string",
+            "enum": [
+              "",
+              "Prologue",
+              "Core Issue",
+              "Tie-In",
+              "Epilogue"
+            ]
+          }
+        }
+      },
+      "ReadingListList": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "slug",
+          "user",
+          "list_type",
+          "is_private",
+          "attribution_source",
+          "average_rating",
+          "rating_count",
+          "modified"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          },
+          "slug": {
+            "type": "string"
+          },
+          "user": {
+            "$ref": "#/components/schemas/User"
+          },
+          "list_type": {
+            "type": "string"
+          },
+          "is_private": {
+            "type": "boolean"
+          },
+          "attribution_source": {
+            "type": "string"
+          },
+          "average_rating": {
+            "type": "number",
+            "nullable": true
+          },
+          "rating_count": {
+            "type": "integer"
+          },
+          "modified": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "ReadingListNav": {
+        "type": "object",
+        "required": [
+          "id",
+          "name"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
+      "ReadingListRead": {
+        "type": "object",
+        "required": [
+          "id",
+          "user",
+          "name",
+          "slug",
+          "desc",
+          "image",
+          "list_type",
+          "is_private",
+          "attribution_source",
+          "attribution_url",
+          "previous",
+          "next",
+          "average_rating",
+          "rating_count",
+          "items_url",
+          "resource_url",
+          "modified"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "user": {
+            "$ref": "#/components/schemas/User"
+          },
+          "name": {
+            "type": "string"
+          },
+          "slug": {
+            "type": "string"
+          },
+          "desc": {
+            "type": "string"
+          },
+          "image": {
+            "type": "string",
+            "format": "uri",
+            "nullable": true
+          },
+          "list_type": {
+            "type": "string"
+          },
+          "is_private": {
+            "type": "boolean"
+          },
+          "attribution_source": {
+            "type": "string"
+          },
+          "attribution_url": {
+            "type": "string",
+            "format": "uri"
+          },
+          "previous": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ReadingListNav"
+              }
+            ],
+            "nullable": true
+          },
+          "next": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ReadingListNav"
+              }
+            ],
+            "nullable": true
+          },
+          "average_rating": {
+            "type": "number",
+            "nullable": true
+          },
+          "rating_count": {
+            "type": "integer"
+          },
+          "items_url": {
+            "type": "string",
+            "format": "uri"
+          },
+          "resource_url": {
+            "type": "string",
+            "format": "uri"
+          },
+          "modified": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "Reprint": {
+        "type": "object",
+        "required": [
+          "id",
+          "issue"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "issue": {
+            "type": "string"
+          }
+        }
+      },
+      "Role": {
+        "type": "object",
+        "required": [
+          "id",
+          "name"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
+      "ScrobbleRequest": {
+        "type": "object",
+        "required": [
+          "issue_id"
+        ],
+        "properties": {
+          "issue_id": {
+            "type": "integer"
+          },
+          "date_read": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "rating": {
+            "type": "integer",
+            "nullable": true,
+            "minimum": 1,
+            "maximum": 5
+          }
+        }
+      },
+      "ScrobbleResponse": {
+        "type": "object",
+        "required": [
+          "id",
+          "issue",
+          "is_read",
+          "date_read",
+          "rating",
+          "created",
+          "modified"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "issue": {
+            "$ref": "#/components/schemas/CollectionIssue"
+          },
+          "is_read": {
+            "type": "boolean"
+          },
+          "date_read": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "rating": {
+            "type": "integer",
+            "nullable": true
+          },
+          "created": {
+            "type": "boolean"
+          },
+          "modified": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "SeriesList": {
+        "type": "object",
+        "required": [
+          "id",
+          "series",
+          "year_began",
+          "year_end",
+          "volume",
+          "issue_count",
+          "publisher",
+          "series_type",
+          "cv_id",
+          "gcd_id",
+          "modified"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "series": {
+            "type": "string"
+          },
+          "year_began": {
+            "type": "integer"
+          },
+          "year_end": {
+            "type": "integer",
+            "nullable": true
+          },
+          "volume": {
+            "type": "integer"
+          },
+          "issue_count": {
+            "type": "integer"
+          },
+          "publisher": {
+            "$ref": "#/components/schemas/BasicPublisher"
+          },
+          "series_type": {
+            "$ref": "#/components/schemas/SeriesType"
+          },
+          "cv_id": {
+            "type": "integer",
+            "nullable": true
+          },
+          "gcd_id": {
+            "type": "integer",
+            "nullable": true
+          },
+          "modified": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "SeriesRead": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "sort_name",
+          "alt_names",
+          "language",
+          "volume",
+          "series_type",
+          "status",
+          "publisher",
+          "imprint",
+          "year_began",
+          "year_end",
+          "desc",
+          "issue_count",
+          "genres",
+          "associated",
+          "cv_id",
+          "gcd_id",
+          "resource_url",
+          "modified",
+          "attribution"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          },
+          "sort_name": {
+            "type": "string"
+          },
+          "alt_names": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "language": {
+            "type": "string"
+          },
+          "volume": {
+            "type": "integer"
+          },
+          "series_type": {
+            "$ref": "#/components/schemas/SeriesType"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "Cancelled",
+              "Completed",
+              "Hiatus",
+              "Ongoing"
+            ]
+          },
+          "publisher": {
+            "$ref": "#/components/schemas/BasicPublisher"
+          },
+          "imprint": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/BasicImprint"
+              }
+            ],
+            "nullable": true
+          },
+          "year_began": {
+            "type": "integer"
+          },
+          "year_end": {
+            "type": "integer",
+            "nullable": true
+          },
+          "desc": {
+            "type": "string"
+          },
+          "issue_count": {
+            "type": "integer"
+          },
+          "genres": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Genre"
+            }
+          },
+          "associated": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AssociatedSeries"
+            }
+          },
+          "cv_id": {
+            "type": "integer",
+            "nullable": true
+          },
+          "gcd_id": {
+            "type": "integer",
+            "nullable": true
+          },
+          "resource_url": {
+            "type": "string",
+            "format": "uri"
+          },
+          "modified": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "attribution": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Attribution"
+            }
+          }
+        }
+      },
+      "SeriesType": {
+        "type": "object",
+        "required": [
+          "id",
+          "name"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
+      "TeamList": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "modified"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          },
+          "modified": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "TeamRead": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "desc",
+          "image",
+          "creators",
+          "universes",
+          "cv_id",
+          "gcd_id",
+          "resource_url",
+          "modified",
+          "attribution"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          },
+          "desc": {
+            "type": "string"
+          },
+          "image": {
+            "type": "string",
+            "format": "uri",
+            "nullable": true
+          },
+          "creators": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CreatorList"
+            }
+          },
+          "universes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/UniverseList"
+            }
+          },
+          "cv_id": {
+            "type": "integer",
+            "nullable": true
+          },
+          "gcd_id": {
+            "type": "integer",
+            "nullable": true
+          },
+          "resource_url": {
+            "type": "string",
+            "format": "uri"
+          },
+          "modified": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "attribution": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Attribution"
+            }
+          }
+        }
+      },
+      "UniverseList": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "modified"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          },
+          "modified": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "UniverseRead": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "desc",
+          "image",
+          "publisher",
+          "designation",
+          "gcd_id",
+          "resource_url",
+          "modified",
+          "attribution"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          },
+          "desc": {
+            "type": "string"
+          },
+          "image": {
+            "type": "string",
+            "format": "uri",
+            "nullable": true
+          },
+          "publisher": {
+            "$ref": "#/components/schemas/BasicPublisher"
+          },
+          "designation": {
+            "type": "string"
+          },
+          "gcd_id": {
+            "type": "integer",
+            "nullable": true
+          },
+          "resource_url": {
+            "type": "string",
+            "format": "uri"
+          },
+          "modified": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "attribution": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Attribution"
+            }
+          }
+        }
+      },
+      "User": {
+        "type": "object",
+        "required": [
+          "id",
+          "username"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "username": {
+            "type": "string"
+          }
+        }
+      },
+      "VariantsIssue": {
+        "type": "object",
+        "required": [
+          "name",
+          "price",
+          "sku",
+          "upc",
+          "image"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "price": {
+            "type": "string",
+            "format": "decimal",
+            "nullable": true
+          },
+          "sku": {
+            "type": "string"
+          },
+          "upc": {
+            "type": "string"
+          },
+          "image": {
+            "type": "string",
+            "format": "uri",
+            "nullable": true
+          }
+        }
+      },
+      "WishList": {
+        "type": "object",
+        "required": [
+          "id",
+          "item_count",
+          "items_url",
+          "modified"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "item_count": {
+            "type": "integer"
+          },
+          "items_url": {
+            "type": "string",
+            "format": "uri"
+          },
+          "modified": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "WishListAddItem": {
+        "type": "object",
+        "required": [
+          "issue_id"
+        ],
+        "properties": {
+          "issue_id": {
+            "type": "integer"
+          },
+          "priority": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 5,
+            "default": 3
+          },
+          "desired_grade": {
+            "type": "string",
+            "format": "decimal",
+            "nullable": true
+          },
+          "max_price": {
+            "type": "string",
+            "format": "decimal",
+            "nullable": true
+          },
+          "max_price_currency": {
+            "type": "string",
+            "enum": [
+              "USD",
+              "GBP",
+              "EUR",
+              "ITL"
+            ],
+            "default": "USD"
+          },
+          "notes": {
+            "type": "string"
+          }
+        }
+      },
+      "WishListItemList": {
+        "type": "object",
+        "required": [
+          "id",
+          "issue",
+          "status",
+          "priority",
+          "desired_grade",
+          "modified"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "issue": {
+            "$ref": "#/components/schemas/CollectionIssue"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "Wanted",
+              "Found",
+              "Acquired"
+            ]
+          },
+          "priority": {
+            "type": "integer"
+          },
+          "desired_grade": {
+            "type": "string",
+            "format": "decimal",
+            "nullable": true
+          },
+          "modified": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "WishListItemRead": {
+        "type": "object",
+        "required": [
+          "id",
+          "issue",
+          "status",
+          "priority",
+          "desired_grade",
+          "max_price",
+          "max_price_currency",
+          "notes",
+          "added_on",
+          "modified"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "issue": {
+            "$ref": "#/components/schemas/CollectionIssue"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "Wanted",
+              "Found",
+              "Acquired"
+            ]
+          },
+          "priority": {
+            "type": "integer"
+          },
+          "desired_grade": {
+            "type": "string",
+            "format": "decimal",
+            "nullable": true
+          },
+          "max_price": {
+            "type": "string",
+            "format": "decimal",
+            "nullable": true
+          },
+          "max_price_currency": {
+            "type": "string",
+            "nullable": true
+          },
+          "notes": {
+            "type": "string"
+          },
+          "added_on": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "modified": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      }
+    }
+  }
+}

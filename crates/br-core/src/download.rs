@@ -2,6 +2,7 @@
 //! files, cancellation and pack extraction. Progress is reported with the `StoreProgressEvent`
 //! union the clients already parse (`type` plus camelCase fields, `receivedMB`/`totalMB` as text).
 
+use crate::fs::LibraryFs;
 use crate::pack::{PackAction, PackExtractor};
 use crate::rotating_fetch::{ABORT_MESSAGE, FetchError, RotatingFetch, abortable_sleep};
 use futures_util::StreamExt;
@@ -32,6 +33,12 @@ const CLOUDFLARE_CHALLENGE_MARKERS: [&str; 6] = [
     "turnstile",
     "cf-challenge",
 ];
+
+pub fn in_flight(path: &Path) -> PathBuf {
+    let mut name = path.as_os_str().to_owned();
+    name.push(IN_FLIGHT_SUFFIX);
+    name.into()
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -146,6 +153,15 @@ pub struct Downloader {
     retry: RetryOpts,
     pixeldrain_host: String,
     prefs: Option<Arc<crate::settings::Preferences>>,
+    staging: Option<(Arc<dyn LibraryFs>, PathBuf)>,
+}
+
+struct Staged(PathBuf);
+
+impl Drop for Staged {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
 }
 
 /// JS `Number.prototype.toFixed(1)` of `bytes` expressed in MiB (round half up on exact ties).
@@ -255,7 +271,14 @@ impl Downloader {
             retry,
             pixeldrain_host: pixeldrain_host.to_string(),
             prefs: None,
+            staging: None,
         }
+    }
+
+    pub fn with_staging(mut self, fs: Arc<dyn LibraryFs>, dir: PathBuf) -> Self {
+        let _ = std::fs::remove_dir_all(&dir);
+        self.staging = Some((fs, dir));
+        self
     }
 
     pub fn with_prefs(mut self, prefs: Arc<crate::settings::Preferences>) -> Self {
@@ -364,6 +387,24 @@ impl Downloader {
         req: &DownloadRequest,
         on_progress: &ProgressCb,
     ) -> Result<PathBuf, DlError> {
+        let target = req.output_dir.to_string_lossy().into_owned();
+        let publish_to = self
+            .staging
+            .as_ref()
+            .filter(|(fs, _)| fs.is_virtual(&target));
+        let staged = match publish_to {
+            Some((fs, dir)) => {
+                let (fs, target) = (fs.clone(), target.clone());
+                tokio::task::spawn_blocking(move || fs.check_writable(&target))
+                    .await
+                    .map_err(|e| DlError::Failed(e.to_string()))?
+                    .map_err(|e| DlError::Failed(e.to_string()))?;
+                Some(Staged(dir.join(format!("{:016x}", fastrand::u64(..)))))
+            }
+            None => None,
+        };
+        let work_dir = staged.as_ref().map_or(req.output_dir.as_path(), |s| &s.0);
+
         let mut last_err = None;
         let mut dest = None;
         for attempt in 0..=self.retry.max_retries {
@@ -381,7 +422,7 @@ impl Downloader {
                     return Err(DlError::Aborted);
                 }
             }
-            match self.stream_to_disk(req, on_progress).await {
+            match self.stream_to_disk(req, work_dir, on_progress).await {
                 Ok(d) => {
                     dest = Some(d);
                     last_err = None;
@@ -415,50 +456,80 @@ impl Downloader {
             return Err(DlError::Aborted);
         }
 
-        if let Some(pack) = &self.pack {
-            let size = tokio::fs::metadata(&dest)
-                .await
-                .map(|m| m.len())
-                .unwrap_or(0);
-            if pack.should_inspect(&dest, size) {
-                let (pack, file, out_dir, title, cb) = (
-                    pack.clone(),
-                    dest.clone(),
-                    req.output_dir.clone(),
-                    req.title.clone(),
-                    on_progress.clone(),
-                );
-                let result = tokio::task::spawn_blocking(move || {
-                    let progress = |done: usize, total: usize| {
-                        cb(ProgressEvent::Extracting {
-                            title: title.clone(),
-                            done,
-                            total,
-                        })
-                    };
-                    pack.extract_pack(&file, &out_dir, Some(&progress))
-                })
-                .await;
-                match result {
-                    Ok(Ok(r)) => match r.action {
-                        PackAction::Extracted => dest = r.dest_dir.unwrap_or(dest),
-                        PackAction::Renamed => dest = r.renamed_to.unwrap_or(dest),
-                        PackAction::Skipped => {}
-                    },
-                    // A failed unpack keeps the wrapper on disk; the library still rescans.
-                    Ok(Err(e)) => tracing::error!(err = %e, "pack extraction failed"),
-                    Err(e) => tracing::error!(err = %e, "pack extraction failed"),
-                }
+        dest = self.unpack(dest, work_dir, &req.title, on_progress).await;
+
+        if let Some((fs, _)) = publish_to {
+            let (fs, from) = (fs.clone(), work_dir.to_path_buf());
+            if let Ok(relative) = dest.strip_prefix(work_dir) {
+                dest = req.output_dir.join(relative);
             }
+            tokio::task::spawn_blocking(move || fs.publish(&from, &target))
+                .await
+                .map_err(|e| DlError::Failed(e.to_string()))?
+                .map_err(|e| DlError::Failed(format!("Could not save to the folder: {e}")))?;
         }
 
         on_progress(ProgressEvent::Done { filename });
         Ok(dest)
     }
 
+    pub async fn unpack(
+        &self,
+        dest: PathBuf,
+        output_dir: &Path,
+        title: &str,
+        on_progress: &ProgressCb,
+    ) -> PathBuf {
+        let Some(pack) = &self.pack else {
+            return dest;
+        };
+        let size = tokio::fs::metadata(&dest)
+            .await
+            .map(|m| m.len())
+            .unwrap_or(0);
+        if !pack.should_inspect(&dest, size) {
+            return dest;
+        }
+        let (pack, file, out_dir, title, cb) = (
+            pack.clone(),
+            dest.clone(),
+            output_dir.to_path_buf(),
+            title.to_string(),
+            on_progress.clone(),
+        );
+        let result = tokio::task::spawn_blocking(move || {
+            let progress = |done: usize, total: usize| {
+                cb(ProgressEvent::Extracting {
+                    title: title.clone(),
+                    done,
+                    total,
+                })
+            };
+            pack.extract_pack(&file, &out_dir, Some(&progress))
+        })
+        .await;
+        match result {
+            Ok(Ok(r)) => match r.action {
+                PackAction::Extracted => r.dest_dir.unwrap_or(dest),
+                PackAction::Renamed => r.renamed_to.unwrap_or(dest),
+                PackAction::Skipped => dest,
+            },
+            // A failed unpack keeps the wrapper on disk; the library still rescans.
+            Ok(Err(e)) => {
+                tracing::error!(err = %e, "pack extraction failed");
+                dest
+            }
+            Err(e) => {
+                tracing::error!(err = %e, "pack extraction failed");
+                dest
+            }
+        }
+    }
+
     async fn stream_to_disk(
         &self,
         req: &DownloadRequest,
+        output_dir: &Path,
         on_progress: &ProgressCb,
     ) -> Result<PathBuf, DlError> {
         let mut status_retries = 0;
@@ -507,8 +578,8 @@ impl Downloader {
         };
 
         let filename = self.resolve_filename(&meta, req);
-        let dest = req.output_dir.join(&filename);
-        let in_flight = PathBuf::from(format!("{}{IN_FLIGHT_SUFFIX}", dest.display()));
+        let dest = output_dir.join(&filename);
+        let part = in_flight(&dest);
         let total: u64 = meta
             .headers
             .get(CONTENT_LENGTH)
@@ -517,13 +588,13 @@ impl Downloader {
             .unwrap_or(0);
         let total_mb = mb_text(total);
 
-        tokio::fs::create_dir_all(&req.output_dir)
+        tokio::fs::create_dir_all(output_dir)
             .await
             .map_err(|e| DlError::Failed(e.to_string()))?;
 
         let result = write_body(
             body,
-            &in_flight,
+            &part,
             total,
             &total_mb,
             &req.title,
@@ -533,10 +604,10 @@ impl Downloader {
         .await;
         if let Err(e) = result {
             // A broken transfer leaves a truncated file; remove it before retrying or failing.
-            let _ = tokio::fs::remove_file(&in_flight).await;
+            let _ = tokio::fs::remove_file(&part).await;
             return Err(e);
         }
-        tokio::fs::rename(&in_flight, &dest)
+        tokio::fs::rename(&part, &dest)
             .await
             .map_err(|e| DlError::Failed(e.to_string()))?;
         Ok(dest)

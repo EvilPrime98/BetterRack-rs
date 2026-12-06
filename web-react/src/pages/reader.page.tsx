@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import { toggleFullscreen } from '@/services/fullscreen.service';
 import { setImmersiveMode } from '@/services/immersive.service';
@@ -15,8 +15,11 @@ import { useReaderPageTracking } from '@/hooks/useReaderPageTracking';
 import { useReaderProgress } from '@/hooks/useReaderProgress';
 import { useReaderZoom } from '@/hooks/useReaderZoom';
 import { BRButton } from '@/components/br-button/br-button';
+import { useUserPrefStore } from '@/stores/userPref.store';
+import type { TReadingMode } from '@/stores/userPref.store';
 import { useReaderKeys } from '@/hooks/useReaderKeys';
 import { useSettledValue } from '@/hooks/useSettledValue';
+import { tapZone } from '@/lib/reader-keys';
 
 const ACTIVE_PAGE_SETTLE_MS = 150;
 
@@ -41,16 +44,74 @@ export function ReaderPage() {
             $viewer.style.setProperty('--page-ratio', String(ratio));
         }
     }, []);
-    const { onWheel } = useReaderZoom(pageRef, viewerRef);
+    const { onWheel, zoomReset } = useReaderZoom(pageRef, viewerRef);
     useReaderProgress(uid, pages, currentPage);
 
     useReaderKeys({ pageRef });
+
+    const readingMode = useUserPrefStore((s) => s.pref.readingMode);
+    const isHorizontal = readingMode !== 'vertical';
+    const isRtl = readingMode === 'horizontal-rtl';
+    const tapToTurn = useUserPrefStore((s) => s.pref.tapToTurn);
+    const sidesTurnPages = isHorizontal && tapToTurn;
+
+    const onReadingModeChange = useCallback((mode: TReadingMode) => {
+        useUserPrefStore.getState().setPref({ readingMode: mode });
+    }, []);
+
+    const alignCurrentPage = useEffectEvent((block: ScrollLogicalPosition) => {
+        goToPage(currentPage, block);
+    });
+    useLayoutEffect(() => {
+        alignCurrentPage('start');
+    }, [readingMode]);
+
+    useEffect(() => {
+        if (!isHorizontal) return;
+        const realign = () => alignCurrentPage('nearest');
+        window.addEventListener('resize', realign);
+        return () => window.removeEventListener('resize', realign);
+    }, [isHorizontal]);
+
+    const onPageWheel = useCallback(
+        (e: React.WheelEvent) => {
+            onWheel(e);
+            if (!isHorizontal || e.ctrlKey || Math.abs(e.deltaY) <= Math.abs(e.deltaX)) return;
+            const $figure = (e.target as HTMLElement).closest('figure');
+            if (!$figure) return;
+            const canScrollY =
+                e.deltaY < 0
+                    ? $figure.scrollTop > 0
+                    : $figure.scrollTop + $figure.clientHeight < $figure.scrollHeight - 1;
+            if (!canScrollY) pageRef.current?.scrollBy({ left: isRtl ? -e.deltaY : e.deltaY });
+        },
+        [onWheel, isHorizontal, isRtl],
+    );
 
     const [isHeaderVisible, setIsHeaderVisible] = useState(true);
 
     const toggleHeader = useCallback(() => {
         setIsHeaderVisible((visible) => !visible);
     }, []);
+
+    const sideTapped = (e: React.MouseEvent) =>
+        sidesTurnPages && (e.nativeEvent as PointerEvent).pointerType === 'touch'
+            ? tapZone(e.clientX, window.innerWidth)
+            : 0;
+
+    const onPageClick = (e: React.MouseEvent) => {
+        const side = sideTapped(e);
+        if (side === 0) return toggleHeader();
+        const $strip = pageRef.current!;
+        const shown = Math.round(Math.abs($strip.scrollLeft) / $strip.clientWidth) + 1;
+        const target = shown + (isRtl ? -side : side);
+        if (target >= 1 && target <= pages.length) goToPage(target);
+    };
+
+    const onPageDoubleClick = (e: React.MouseEvent) => {
+        if (sidesTurnPages && tapZone(e.clientX, window.innerWidth) !== 0) return;
+        toggleFullscreen();
+    };
 
     useEffect(() => {
         setImmersiveMode(true);
@@ -69,7 +130,9 @@ export function ReaderPage() {
     return (
         <section
             className={styles.page}
-            onWheel={onWheel}
+            data-mode={isHorizontal ? 'horizontal' : 'vertical'}
+            data-rtl={isRtl ? '' : undefined}
+            onWheel={onPageWheel}
             ref={pageRef}
         >
             <div className={`${styles.headerOverlay} ${isHeaderVisible ? '' : styles.hidden}`}>
@@ -79,9 +142,12 @@ export function ReaderPage() {
                     totalPages={pages.length}
                     bookmarks={bookmarks}
                     isRefreshing={isRefreshing}
+                    readingMode={readingMode}
+                    onReadingModeChange={onReadingModeChange}
                     goToPage={goToPage}
                     goBack={goBack}
                     onRefresh={refreshComic}
+                    onZoomReset={zoomReset}
                 />
                 <ReaderPageProgressBar currentPage={currentPage} totalPages={pages.length} />
             </div>
@@ -100,20 +166,19 @@ export function ReaderPage() {
                 ref={viewerRef}
                 type="button"
                 aria-label="Toggle reader header"
-                onClick={toggleHeader}
-                onDoubleClick={toggleFullscreen}
+                onClick={onPageClick}
+                onDoubleClick={onPageDoubleClick}
             >
-                {Array.from({ length: Math.max(0, numPages - 1) }, (_, i) => i + 1).map((i) => (
+                {Array.from({ length: numPages }, (_, i) => i + 1).map((i) => (
                     <ImageElement
                         key={i}
                         uid={uid}
                         ind={i}
-                        index={i + 1}
                         total={numPages}
                         active={
                             activePage !== null &&
-                            i + 1 >= activePage - RENDER_BEHIND &&
-                            i + 1 <= activePage + RENDER_AHEAD
+                            i >= activePage - RENDER_BEHIND &&
+                            i <= activePage + RENDER_AHEAD
                         }
                         onRatio={onPageRatio}
                     />

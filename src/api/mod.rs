@@ -26,6 +26,13 @@ pub enum ApiError {
 
 pub type ApiResult<T> = Result<T, ApiError>;
 
+#[derive(Debug, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Uploaded {
+    pub name: String,
+    pub in_library: bool,
+}
+
 /// Header used by the server when `BR_API_KEY` is set.
 const API_KEY_HEADER: &str = "x-br-api-key";
 
@@ -36,6 +43,7 @@ pub struct ApiClient {
     api_key: Option<String>,
     /// Local mode (stage 2): requests are handed to the `br-server` router directly, no socket.
     local: Option<axum::Router>,
+    backend: Option<br_server::state::AppState>,
 }
 
 /// Placeholder authority for in-process requests (never resolved).
@@ -62,6 +70,7 @@ impl ApiClient {
             base,
             api_key,
             local: None,
+            backend: None,
         })
     }
 
@@ -72,7 +81,17 @@ impl ApiClient {
             base: Url::parse(IN_PROCESS_BASE).expect("valid constant url"),
             api_key: None,
             local: Some(router),
+            backend: None,
         }
+    }
+
+    pub fn with_backend(mut self, state: br_server::state::AppState) -> Self {
+        self.backend = Some(state);
+        self
+    }
+
+    pub fn backend(&self) -> Option<&br_server::state::AppState> {
+        self.backend.as_ref()
     }
 
     /// Send over the network, or into the in-process router.
@@ -300,6 +319,23 @@ impl ApiClient {
         result
     }
 
+    pub async fn upload_comic(
+        &self,
+        folder: &str,
+        name: &str,
+        data: Vec<u8>,
+    ) -> ApiResult<Uploaded> {
+        let rb = self
+            .request(Method::POST, &["api", "library", "file", "upload"])
+            .query(&[("folder", folder), ("name", name)])
+            .header(
+                reqwest::header::CONTENT_TYPE,
+                "application/vnd.comicbook+zip",
+            )
+            .body(data);
+        self.json(rb).await
+    }
+
     pub async fn move_file(
         &self,
         file_uid: &str,
@@ -327,6 +363,57 @@ impl ApiClient {
         let body = json!({ "fileUid": file_uid, "comic": comic });
         self.done(self.post_json(&["api", "library", "file", "identify"], body))
             .await
+    }
+
+    pub async fn identify_from(
+        &self,
+        file_uid: &str,
+        source: IdentifySource,
+        id: Option<u64>,
+    ) -> ApiResult<WikiComic> {
+        #[derive(serde::Deserialize)]
+        struct R {
+            comic: WikiComic,
+        }
+        let body = json!({ "fileUid": file_uid, "source": source, "id": id });
+        Ok(self
+            .json::<R>(self.post_json(&["api", "library", "file", "identify"], body))
+            .await?
+            .comic)
+    }
+
+    pub async fn comic_info(&self, uid: &str) -> ApiResult<Option<WikiComic>> {
+        #[derive(serde::Deserialize)]
+        struct R {
+            comic: Option<WikiComic>,
+        }
+        Ok(self
+            .json::<R>(self.get(&["api", "library", uid, "comicinfo"]))
+            .await?
+            .comic)
+    }
+
+    pub async fn metron_status(&self) -> ApiResult<MetronStatus> {
+        self.json(self.get(&["api", "metron"])).await
+    }
+
+    pub async fn set_metron_key(&self, key: &str) -> ApiResult<MetronStatus> {
+        let rb = self
+            .request(Method::PUT, &["api", "metron", "key"])
+            .json(&json!({ "key": key }));
+        self.json(rb).await
+    }
+
+    pub async fn remove_metron_key(&self) -> ApiResult<MetronStatus> {
+        self.json(self.request(Method::DELETE, &["api", "metron", "key"]))
+            .await
+    }
+
+    pub async fn metron_search(&self, title: &str) -> ApiResult<Vec<WikiComic>> {
+        let rb = self
+            .get(&["api", "metron", "comics"])
+            .query(&[("title", title)]);
+        self.json(rb).await
     }
 
     /// Lazy identify (called when a card scrolls into view).

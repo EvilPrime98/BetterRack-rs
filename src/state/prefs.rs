@@ -5,7 +5,7 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
-use crate::model::{ComicsType, FilterOption, LibraryStructure, ReadFilter};
+use crate::model::{ComicsType, FilterOption, LibraryStructure, ReadFilter, ReadingMode};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -14,10 +14,14 @@ pub struct Prefs {
     pub comic_type: ComicsType,
     pub ask_stop_downloads: bool,
     pub zoom: f32,
+    pub reading_mode: ReadingMode,
+    pub stretch_pages: bool,
     pub structure: LibraryStructure,
     pub sidebar_compact: bool,
     pub sidebar_collapsed: bool,
     pub sidebar_pinned: bool,
+    pub local_tabs: bool,
+    pub ad_blocking: bool,
 }
 
 impl Default for Prefs {
@@ -27,10 +31,14 @@ impl Default for Prefs {
             comic_type: ComicsType::Detail,
             ask_stop_downloads: true,
             zoom: 1.0,
+            reading_mode: ReadingMode::Vertical,
+            stretch_pages: false,
             structure: LibraryStructure::Folders,
             sidebar_compact: false,
             sidebar_collapsed: false,
             sidebar_pinned: true,
+            local_tabs: false,
+            ad_blocking: true,
         }
     }
 }
@@ -128,6 +136,7 @@ mod tests {
         let p: Prefs = serde_json::from_str(r#"{"comicType":"cover"}"#).unwrap();
         assert_eq!(p.comic_type, ComicsType::Cover);
         assert!(p.ask_stop_downloads);
+        assert!(p.ad_blocking);
         assert_eq!(p.zoom, 1.0);
     }
 }

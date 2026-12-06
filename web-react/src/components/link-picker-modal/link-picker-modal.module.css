@@ -156,3 +156,9 @@
         transform: translateY(0) scale(1);
     }
 }
+
+@media (pointer: coarse) {
+    .item {
+        min-height: var(--touch-target);
+    }
+}

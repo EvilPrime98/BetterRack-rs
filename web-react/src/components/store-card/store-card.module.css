@@ -273,3 +273,20 @@
     border-radius: 50%;
     box-shadow: 0 2px 6px rgba(0, 0, 0, 0.5);
 }
+
+@media (max-width: 480px) {
+    .storeCard {
+        padding: 4px;
+    }
+}
+
+@media (pointer: coarse) {
+    .bookmarkBtn {
+        width: var(--touch-control);
+        height: var(--touch-control);
+    }
+
+    .pullBtn {
+        min-height: var(--touch-control);
+    }
+}

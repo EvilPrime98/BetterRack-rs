@@ -129,3 +129,14 @@
 .disabled.active {
     background-color: transparent;
 }
+
+@media (pointer: coarse) {
+    .trigger {
+        min-height: var(--touch-control);
+    }
+
+    .option {
+        padding: 12px;
+        font-size: 14px;
+    }
+}

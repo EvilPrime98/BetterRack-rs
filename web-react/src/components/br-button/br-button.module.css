@@ -95,3 +95,9 @@
     color: #0a2226;
     scale: 0.94;
 }
+
+@media (pointer: coarse) {
+    .button {
+        min-height: var(--touch-control);
+    }
+}

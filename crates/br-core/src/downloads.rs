@@ -223,6 +223,14 @@ impl DownloadService {
         }
     }
 
+    pub async fn import(&self, file: PathBuf, output_dir: PathBuf) {
+        let no_progress: ProgressCb = Arc::new(|_| {});
+        self.downloader
+            .unpack(file, &output_dir, "", &no_progress)
+            .await;
+        Self::rescan_library(self.library.clone()).await;
+    }
+
     fn run_download(
         self: &Arc<Self>,
         job_id: String,

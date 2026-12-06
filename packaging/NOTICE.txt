@@ -5,6 +5,9 @@ This distribution bundles third-party software:
 
 - 7-Zip (https://www.7-zip.org/), used for every archive type. Licensed under the GNU LGPL, with
   the unRAR license restriction on the RAR decoder. See bin/License.txt.
+- uBlock Origin Lite (https://github.com/uBlockOrigin/uBOL-home), copyright (c) Raymond Hill,
+  the ad blocker of the Browser page (Windows only), shipped unmodified. Licensed under the GNU GPL,
+  version 3. See ubol/LICENSE.txt. Source: https://github.com/gorhill/uBlock
 - libwebp (https://chromium.googlesource.com/webm/libwebp), statically linked into
   the application binary for thumbnails (BSD-3-Clause).
 - Geist and Geist Mono fonts, copyright (c) 2023 Vercel, in collaboration with basement.studio,

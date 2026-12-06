@@ -19,13 +19,30 @@ import { matches } from '@/lib/pull-list';
 import { ComicCard } from '@/components/comic-card/comic-card';
 import { useLibraryStore } from '@/stores/library.store';
 import { findEntryByPath } from '@/lib/downloaded';
+import { ExternalLink } from '@/components/external-link/external-link';
 
 export function StoreCard({ item }: { item: IStorePost }) {
     const path = useDownloadedStore((s) => (item.id != null ? s.paths.get(item.id) : undefined));
     const entry = useLibraryStore((s) => (path ? findEntryByPath(s.groups, path) : undefined));
 
-    if (entry) return <ComicCard item={entry} forceCover />;
-    return <PlainStoreCard item={item} />;
+    if (!entry) return <PlainStoreCard item={item} />;
+    return <ComicCard item={entry} forceCover coverOverlay={<PullButton title={item.title} />} />;
+}
+
+function PullButton({ title }: { title: string }) {
+    const followed = usePullListStore((s) => s.items.some((e) => matches(e, title)));
+
+    return (
+        <button
+            type="button"
+            className={[styles.pullBtn, followed ? styles.marked : ''].filter(Boolean).join(' ')}
+            aria-pressed={followed}
+            aria-label={followed ? 'Remove from pull list' : 'Add to pull list'}
+            onClick={() => usePullListStore.getState().toggle(title)}
+        >
+            {followed ? '✓ Pull list' : '+ Pull list'}
+        </button>
+    );
 }
 
 function PlainStoreCard({ item }: { item: IStorePost }) {
@@ -35,7 +52,6 @@ function PlainStoreCard({ item }: { item: IStorePost }) {
     const { toggle: toggleBookmark } = useBookmarkActions();
     const bookmarked = useBookmarksStore((s) => s.items.some((b) => b.key === postKey(item)));
     const downloaded = useDownloadedStore((s) => item.id != null && s.ids.has(item.id));
-    const followed = usePullListStore((s) => s.items.some((e) => matches(e, item.title)));
 
     const [state, setState] = useState<TCardState>({ status: 'idle' });
     const [coverLoaded, setCoverLoaded] = useState(false);
@@ -182,25 +198,15 @@ function PlainStoreCard({ item }: { item: IStorePost }) {
                     <BookmarkIcon size={18} />
                 </button>
 
-                <button
-                    type="button"
-                    className={[styles.pullBtn, followed ? styles.marked : '']
-                        .filter(Boolean)
-                        .join(' ')}
-                    aria-pressed={followed}
-                    aria-label={followed ? 'Remove from pull list' : 'Add to pull list'}
-                    onClick={() => usePullListStore.getState().toggle(item.title)}
-                >
-                    {followed ? '✓ Pull list' : '+ Pull list'}
-                </button>
+                <PullButton title={item.title} />
             </div>
 
             <div className={styles.details}>
-                <a href={item.link} target="_blank" rel="noopener noreferrer">
+                <ExternalLink href={item.link}>
                     <p className={styles.title} title={item.title}>
                         {item.title}
                     </p>
-                </a>
+                </ExternalLink>
 
                 {item.uploadDate && (
                     <p className={styles.date}>{new Date(item.uploadDate).toLocaleDateString()}</p>

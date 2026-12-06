@@ -5,6 +5,7 @@
 
 .content {
     padding-left: 50px;
+    padding-right: var(--safe-right);
     width: min(100%, var(--content-max-width));
     margin-inline: auto;
     transition:
@@ -14,7 +15,7 @@
 
 @media (max-width: 800px) {
     .content {
-        padding-left: 0;
+        padding-left: var(--safe-left);
     }
 }
 

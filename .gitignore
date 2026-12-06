@@ -22,6 +22,7 @@ Thumbs.db
 .claude/
 CLAUDE.md
 
-docs/
+/docs/
+adr/
 scripts/
 src/database/

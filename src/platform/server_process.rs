@@ -114,7 +114,8 @@ pub fn start_in_process() -> Result<ApiClient, String> {
         br_server::state::AppState::open_with_wiki(config, wiki).map_err(|e| e.to_string())?;
     state.spawn_rescan();
     spawn_web_server(&state);
-    Ok(ApiClient::in_process(br_server::app_with_web(state, None)))
+    let router = br_server::app_with_web(state.clone(), None);
+    Ok(ApiClient::in_process(router).with_backend(state))
 }
 
 fn web_dir() -> Option<PathBuf> {
@@ -126,6 +127,58 @@ fn web_dir() -> Option<PathBuf> {
     .into_iter()
     .flatten()
     .find(|d| d.join("index.html").is_file())
+}
+
+pub fn prepare_ubol() -> Result<PathBuf, String> {
+    let bundled = bundled_ubol().ok_or("the extension files are missing")?;
+    let copy = dirs::data_dir()
+        .ok_or("no data directory available")?
+        .join("BetterRack")
+        .join("ubol");
+    refresh_copy(&bundled, &copy)
+        .map_err(|e| format!("could not copy the extension to {}: {e}", copy.display()))?;
+    Ok(copy)
+}
+
+fn bundled_ubol() -> Option<PathBuf> {
+    [
+        std::env::var_os("BR_UBOL_DIR").map(PathBuf::from),
+        app_dir().map(|d| d.join("ubol")),
+        (!is_packaged()).then(|| PathBuf::from("target/ubol")),
+    ]
+    .into_iter()
+    .flatten()
+    .find(|d| d.join("manifest.json").is_file())
+}
+
+fn refresh_copy(from: &Path, to: &Path) -> std::io::Result<()> {
+    let manifest = |dir: &Path| std::fs::read(dir.join("manifest.json"));
+    let wanted = manifest(from)?;
+    if manifest(to).is_ok_and(|found| found == wanted) {
+        return Ok(());
+    }
+    let staged = to.with_extension("new");
+    for stale in [staged.as_path(), to] {
+        if stale.exists() {
+            std::fs::remove_dir_all(stale)?;
+        }
+    }
+    copy_dir(from, &staged)?;
+    std::fs::rename(staged, to)
+}
+
+fn copy_dir(from: &Path, to: &Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(to)?;
+    for entry in std::fs::read_dir(from)? {
+        let entry = entry?;
+        let target = to.join(entry.file_name());
+        if entry.file_type()?.is_dir() {
+            copy_dir(&entry.path(), &target)?;
+        } else {
+            std::fs::copy(entry.path(), target)?;
+        }
+    }
+    Ok(())
 }
 
 fn spawn_web_server(state: &br_server::state::AppState) {

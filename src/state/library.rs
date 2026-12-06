@@ -88,6 +88,11 @@ impl LibraryStore {
         self.generation += 1;
     }
 
+    pub fn reload(&mut self, cx: &mut Context<Self>) {
+        self.invalidate();
+        self.fetch(cx).detach();
+    }
+
     pub fn set_search_query(&mut self, q: impl Into<String>, cx: &mut Context<Self>) {
         self.search_query = q.into();
         self.revision += 1;
@@ -333,6 +338,17 @@ impl LibraryStore {
             |c| async move { c.identify_reset_all().await },
             |_, cx| clear_identify_states(cx),
         );
+    }
+
+    pub fn identification_changed(&mut self, cx: &mut Context<Self>) {
+        self.invalidate();
+        cx.spawn(async move |this, cx| {
+            cx.update(clear_identify_states);
+            if let Err(e) = Self::load(&this, cx).await {
+                cx.update(|cx| toast::error(cx, e));
+            }
+        })
+        .detach();
     }
 
     pub fn rescan_task(&mut self, cx: &mut Context<Self>) -> Task<bool> {

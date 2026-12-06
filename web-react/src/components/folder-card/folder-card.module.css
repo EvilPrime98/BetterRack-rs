@@ -326,3 +326,44 @@
         display: flex;
     }
 }
+
+@media (pointer: coarse) {
+    .folderCard .folderActions > button {
+        width: var(--touch-control);
+        height: var(--touch-control);
+    }
+
+    .folderCard .folderDeleteButton {
+        background: transparent;
+        border-color: transparent;
+    }
+}
+
+@media (max-width: 480px) {
+    .folderCard.detailMode {
+        padding: 10px;
+
+        .cardLink {
+            gap: 12px;
+        }
+
+        .cover {
+            width: 56px;
+        }
+
+        .stack {
+            width: 46px;
+        }
+
+        .title {
+            font-size: 15px;
+            -webkit-line-clamp: 2;
+            line-clamp: 2;
+            overflow-wrap: anywhere;
+        }
+
+        .chevron {
+            display: none;
+        }
+    }
+}

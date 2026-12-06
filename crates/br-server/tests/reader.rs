@@ -3,7 +3,7 @@
 use axum::body::Body;
 use axum::http::{Request, StatusCode, header};
 use br_core::config::Config;
-use br_core::uid::{resolve_windows, uid_from_path};
+use br_core::uid::{resolve_in, uid_from_path};
 use br_server::{app, state::AppState};
 use serde_json::{Value, json};
 use std::io::Write;
@@ -67,7 +67,7 @@ fn harness(api_key: Option<&str>) -> Harness {
 impl Harness {
     fn uid(&self, rel: &str) -> String {
         let cwd = self.lib.path().to_string_lossy().into_owned();
-        uid_from_path(&resolve_windows(
+        uid_from_path(&resolve_in(
             &self.lib.path().join(rel).to_string_lossy(),
             &cwd,
         ))

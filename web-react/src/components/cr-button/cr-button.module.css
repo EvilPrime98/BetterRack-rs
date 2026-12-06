@@ -81,3 +81,10 @@
     outline: 2px solid #e8955d;
     outline-offset: 2px;
 }
+
+@media (pointer: coarse) {
+    .crButton {
+        min-height: 36px;
+        padding-inline: 16px;
+    }
+}

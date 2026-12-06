@@ -5,7 +5,7 @@ import type {
     ILibraryGroup,
     ILibraryPage,
     ILibraryRefreshResponse,
-    ILibraryResponseItem,
+    TIdentification,
     TIdentifyLibraryStatus,
     IReadingResponse,
     IRecentlyAddedResponse,
@@ -163,9 +163,7 @@ export async function flattenFolder(folderUid?: string): Promise<ILibraryRefresh
     return data;
 }
 
-export async function identifyLibraryEntry(
-    uid: string,
-): Promise<Pick<ILibraryResponseItem, 'identified' | 'comic' | 'metaSource'>> {
+export async function identifyLibraryEntry(uid: string): Promise<TIdentification> {
     const response = await fetch(`${API_URL}/api/library/${uid}/identify`, {
         headers: authHeaders(),
     });
@@ -174,9 +172,7 @@ export async function identifyLibraryEntry(
     return data;
 }
 
-export async function reidentifyFile(
-    uid: string,
-): Promise<Pick<ILibraryResponseItem, 'identified' | 'comic' | 'metaSource'>> {
+export async function reidentifyFile(uid: string): Promise<TIdentification> {
     const response = await fetch(`${API_URL}/api/library/${uid}/identify/reset`, {
         method: 'POST',
         headers: authHeaders(),
@@ -209,6 +205,30 @@ export async function commitIdentifyFile(
     const data: ILibraryRefreshResponse = await response.json();
     if (!response.ok) throw new Error(data.message);
     return data;
+}
+
+export async function commitIdentifyFrom(
+    fileUid: string,
+    source: 'comicinfo' | 'metron',
+    id?: number,
+): Promise<WikiComic> {
+    const response = await fetch(`${API_URL}/api/library/file/identify`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...authHeaders() },
+        body: JSON.stringify({ fileUid, source, id }),
+    });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.message);
+    return data.comic;
+}
+
+export async function getComicInfo(uid: string): Promise<WikiComic | null> {
+    const response = await fetch(`${API_URL}/api/library/${uid}/comicinfo`, {
+        headers: authHeaders(),
+    });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.message);
+    return data.comic;
 }
 
 export async function reidentifyAllLibrary(): Promise<{ error: boolean; message: string }> {

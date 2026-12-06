@@ -1,10 +1,17 @@
 import { Directory, Filesystem } from '@capacitor/filesystem';
-import { API_URL, authHeaders, isAndroidPlatform, withAuthQuery } from './server-config.service';
+import { invoke } from '@tauri-apps/api/core';
+import {
+    API_URL,
+    authHeaders,
+    isAndroidPlatform,
+    isTauriPlatform,
+    withAuthQuery,
+} from './server-config.service';
 
 const ANDROID_FOLDER = 'BetterRack';
 
 function streamUrl(uid: string): string {
-    return `${API_URL}/api/stream/${encodeURIComponent(uid)}`;
+    return `${API_URL}/api/library/${encodeURIComponent(uid)}/file`;
 }
 
 function safeFileName(name: string): string {
@@ -12,6 +19,14 @@ function safeFileName(name: string): string {
 }
 
 export async function downloadComic(uid: string, name: string): Promise<string | undefined> {
+    if (isTauriPlatform()) {
+        const saved = await invoke<boolean>('save_file', {
+            url: withAuthQuery(streamUrl(uid)),
+            name: safeFileName(name),
+        });
+        return saved ? 'the chosen folder' : undefined;
+    }
+
     if (isAndroidPlatform()) {
         const path = `${ANDROID_FOLDER}/${safeFileName(name)}`;
         await Filesystem.downloadFile({

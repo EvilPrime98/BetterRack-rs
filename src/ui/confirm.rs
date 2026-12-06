@@ -103,6 +103,10 @@ pub fn ask(
 }
 
 impl ConfirmHost {
+    pub fn is_open(&self) -> bool {
+        self.pending.is_some()
+    }
+
     fn resolve(&mut self, answer: Option<bool>, cx: &mut Context<Self>) {
         let Some(p) = &mut self.pending else { return };
         let Some(on_answer) = p.on_answer.take() else {

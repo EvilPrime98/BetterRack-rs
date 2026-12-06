@@ -73,6 +73,7 @@ interface ILibraryStore {
     flattenFolder: (folderUid?: string) => Promise<void>;
     unidentifyFile: (uid: string) => Promise<void>;
     reidentifyAll: () => Promise<void>;
+    identificationChanged: () => Promise<void>;
     getLibraryItems: (args: { onlyDir: boolean; uid?: string }) => ILibraryResponseItem[];
     findUidByPath: (absPath: string) => string | undefined;
 }
@@ -283,6 +284,15 @@ export const useLibraryStore = create<ILibraryStore>((set, get) => ({
             toast.error(
                 e instanceof Error ? e.message : 'Failed to flag library for re-identification.',
             );
+        }
+    },
+
+    identificationChanged: async () => {
+        try {
+            invalidateLibraryCache();
+            await get().fetchLibrary();
+        } catch (e) {
+            toast.error(e instanceof Error ? e.message : 'Failed to load library.');
         }
     },
 
