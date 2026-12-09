@@ -1,0 +1,86 @@
+[
+  {"name":"library_list","description":"List library comics, paged.","method":"GET","path":"/api/library","tier":"read","params":[
+    {"name":"limit","in":"query","schema":{"type":"integer","description":"Page size"}},
+    {"name":"offset","in":"query","schema":{"type":"integer","description":"Items to skip"}}]},
+  {"name":"library_by_series","description":"List the library grouped by series, paged.","method":"GET","path":"/api/library/by-series","tier":"read","params":[
+    {"name":"limit","in":"query","schema":{"type":"integer"}},
+    {"name":"offset","in":"query","schema":{"type":"integer"}}]},
+  {"name":"library_recent","description":"Recently added comics.","method":"GET","path":"/api/library/recent","tier":"read","params":[
+    {"name":"limit","in":"query","schema":{"type":"integer"}},
+    {"name":"offset","in":"query","schema":{"type":"integer"}}]},
+  {"name":"library_reading","description":"Comics currently being read.","method":"GET","path":"/api/library/reading","tier":"read","params":[]},
+  {"name":"library_index","description":"The folder and file index of the library (uids of folders and files).","method":"GET","path":"/api/library/index","tier":"read","params":[]},
+  {"name":"comic_info","description":"ComicInfo metadata of one library comic.","method":"GET","path":"/api/library/{uid}/comicinfo","tier":"read","params":[
+    {"name":"uid","in":"path","required":true,"schema":{"type":"string","description":"Library uid of the comic"}}]},
+  {"name":"identify_status","description":"Status of the library-wide identification run.","method":"GET","path":"/api/library/identify/all","tier":"read","params":[]},
+  {"name":"bookmarks_list","description":"The store bookmarks.","method":"GET","path":"/api/bookmarks","tier":"read","params":[]},
+  {"name":"pull_list_list","description":"The pull list entries (keywords followed in the store).","method":"GET","path":"/api/pull-list","tier":"read","params":[]},
+  {"name":"downloaded_list","description":"Store comics already downloaded.","method":"GET","path":"/api/downloaded","tier":"read","params":[]},
+  {"name":"downloads_jobs","description":"All download jobs and their state.","method":"GET","path":"/api/downloads/jobs","tier":"read","params":[]},
+  {"name":"download_status","description":"State of one download job.","method":"GET","path":"/api/downloads/{job_id}","tier":"read","params":[
+    {"name":"job_id","in":"path","required":true,"schema":{"type":"string"}}]},
+  {"name":"store_search","description":"Search the comic store by text. Needs the store API URL set in Settings.","method":"GET","path":"/api/comics","tier":"read","params":[
+    {"name":"search","in":"query","required":true,"schema":{"type":"string"}},
+    {"name":"exact","in":"query","schema":{"type":"boolean","description":"Keep only titles containing the search text"}},
+    {"name":"page","in":"query","schema":{"type":"integer"}},
+    {"name":"perPage","in":"query","schema":{"type":"integer"}}]},
+  {"name":"store_latest","description":"Latest store posts. Needs the store API URL set in Settings.","method":"GET","path":"/api/comics","tier":"read","fixed":{"latest":"true"},"params":[
+    {"name":"page","in":"query","schema":{"type":"integer"}},
+    {"name":"perPage","in":"query","schema":{"type":"integer"}}]},
+  {"name":"store_weekly","description":"This week's store release list. Needs the store API URL set in Settings.","method":"GET","path":"/api/comics","tier":"read","fixed":{"weekly":"true"},"params":[
+    {"name":"group","in":"query","schema":{"type":"string"}}]},
+  {"name":"store_links","description":"Download links of a store comic. Needs the store API URL set in Settings.","method":"GET","path":"/api/comics/{id}/links","tier":"read","params":[
+    {"name":"id","in":"path","required":true,"schema":{"type":"string","description":"Store comic id"}}]},
+  {"name":"wiki_search","description":"Look up comic titles in the wiki.","method":"GET","path":"/api/wiki/comics","tier":"read","params":[
+    {"name":"title","in":"query","required":true,"schema":{"type":"string"}}]},
+  {"name":"server_info","description":"Server version and info.","method":"GET","path":"/api/server/info","tier":"read","params":[]},
+  {"name":"directories","description":"Known library folders on the server.","method":"GET","path":"/api/directories","tier":"read","params":[]},
+
+  {"name":"library_refresh","description":"Re-scan the library folders.","method":"GET","path":"/api/library/refresh","tier":"write","params":[
+    {"name":"limit","in":"query","schema":{"type":"integer"}},
+    {"name":"offset","in":"query","schema":{"type":"integer"}}]},
+  {"name":"mark_read","description":"Mark a library comic as read or unread.","method":"PATCH","path":"/api/comic-data/{uid}","tier":"write","params":[
+    {"name":"uid","in":"path","required":true,"schema":{"type":"string"}},
+    {"name":"read","in":"body","required":true,"schema":{"type":"boolean"}}]},
+  {"name":"bookmark_add","description":"Bookmark a store post.","method":"POST","path":"/api/bookmarks","tier":"write","params":[
+    {"name":"post","in":"body","required":true,"schema":{"type":"object","description":"The store post","properties":{"id":{"type":"integer"},"title":{"type":"string"},"link":{"type":"string"},"thumbnailUrl":{"type":"string"},"uploadDate":{"type":"string"}},"required":["title","link"]}},
+    {"name":"folder","in":"body","schema":{"type":"string","description":"Bookmark folder name"}}]},
+  {"name":"bookmark_update","description":"Change a bookmark's folder, rating or read flag.","method":"PATCH","path":"/api/bookmarks/{key}","tier":"write","params":[
+    {"name":"key","in":"path","required":true,"schema":{"type":"string","description":"Bookmark key, e.g. id:123"}},
+    {"name":"folder","in":"body","schema":{"type":"string"}},
+    {"name":"rating","in":"body","schema":{"type":"number"}},
+    {"name":"read","in":"body","schema":{"type":"boolean"}}]},
+  {"name":"pull_list_add","description":"Follow a keyword in the pull list.","method":"POST","path":"/api/pull-list","tier":"write","params":[
+    {"name":"keyword","in":"body","required":true,"schema":{"type":"string"}},
+    {"name":"exclude","in":"body","schema":{"type":"string","description":"Words to exclude"}}]},
+  {"name":"pull_list_update","description":"Change a pull-list entry.","method":"PATCH","path":"/api/pull-list/{id}","tier":"write","params":[
+    {"name":"id","in":"path","required":true,"schema":{"type":"string"}},
+    {"name":"keyword","in":"body","schema":{"type":"string"}},
+    {"name":"exclude","in":"body","schema":{"type":"string"}}]},
+  {"name":"folder_create","description":"Create a library folder.","method":"POST","path":"/api/library/folder","tier":"write","params":[
+    {"name":"folderName","in":"body","required":true,"schema":{"type":"string"}},
+    {"name":"parentFolderUid","in":"body","schema":{"type":"string","description":"Uid of the parent folder; omit for a library root"}}]},
+  {"name":"file_move","description":"Move a library file into another folder.","method":"POST","path":"/api/library/file/move","tier":"write","params":[
+    {"name":"fileUid","in":"body","required":true,"schema":{"type":"string"}},
+    {"name":"targetFolderUid","in":"body","required":true,"schema":{"type":"string"}}]},
+  {"name":"download_start","description":"Start downloading a store comic. Take id, title and uuid from a store_search result. Needs the store API URL set in Settings.","method":"POST","path":"/api/downloads","tier":"write","params":[
+    {"name":"id","in":"body","required":true,"schema":{"type":"integer"}},
+    {"name":"title","in":"body","required":true,"schema":{"type":"string"}},
+    {"name":"uuid","in":"body","required":true,"schema":{"type":"string"}},
+    {"name":"outputDir","in":"body","schema":{"type":"string"}}]},
+  {"name":"identify_library","description":"Start identifying the whole library.","method":"POST","path":"/api/library/identify/all","tier":"write","params":[]},
+
+  {"name":"file_delete","description":"Delete a library file from disk.","method":"DELETE","path":"/api/library/file","tier":"destructive","params":[
+    {"name":"fileUid","in":"body","required":true,"schema":{"type":"string"}}]},
+  {"name":"folder_delete","description":"Delete a library folder from disk.","method":"DELETE","path":"/api/library/folder","tier":"destructive","params":[
+    {"name":"folderUid","in":"body","required":true,"schema":{"type":"string"}}]},
+  {"name":"folder_flatten","description":"Flatten a folder: move every nested file to its top level.","method":"POST","path":"/api/library/folder/flatten","tier":"destructive","params":[
+    {"name":"folderUid","in":"body","required":true,"schema":{"type":"string"}}]},
+  {"name":"identify_reset_all","description":"Discard the identification of every library comic.","method":"POST","path":"/api/library/identify/reset-all","tier":"destructive","params":[]},
+  {"name":"bookmark_delete","description":"Delete a bookmark.","method":"DELETE","path":"/api/bookmarks/{key}","tier":"destructive","params":[
+    {"name":"key","in":"path","required":true,"schema":{"type":"string"}}]},
+  {"name":"pull_list_delete","description":"Delete a pull-list entry.","method":"DELETE","path":"/api/pull-list/{id}","tier":"destructive","params":[
+    {"name":"id","in":"path","required":true,"schema":{"type":"string"}}]},
+  {"name":"download_cancel","description":"Cancel a download job.","method":"DELETE","path":"/api/downloads/{job_id}","tier":"destructive","params":[
+    {"name":"job_id","in":"path","required":true,"schema":{"type":"string"}}]}
+]
