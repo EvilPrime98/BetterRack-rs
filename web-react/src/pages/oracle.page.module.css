@@ -1,0 +1,240 @@
+.page {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    width: 100%;
+    height: calc(100dvh - var(--header-height));
+    padding: 24px 20px 20px;
+    box-sizing: border-box;
+}
+
+.bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+}
+
+.title {
+    margin: 0 8px 0 0;
+    font-family: var(--font-sans);
+    font-size: 20px;
+    font-weight: 600;
+    color: #f2f2f2;
+}
+
+.select,
+.input,
+.field input,
+.field select,
+.field textarea {
+    box-sizing: border-box;
+    padding: 0 12px;
+    background: var(--bg-panel);
+    border: 1px solid var(--border-subtle);
+    border-radius: 6px;
+    color: #fff;
+    font-family: var(--font-sans);
+    font-size: 13px;
+}
+
+.select,
+.input {
+    height: 36px;
+}
+
+.select {
+    max-width: 240px;
+}
+
+.input {
+    flex: 1;
+}
+
+.field textarea {
+    padding: 8px 12px;
+    resize: vertical;
+}
+
+.field input,
+.field select {
+    height: 34px;
+}
+
+.btn {
+    height: 36px;
+    padding: 0 14px;
+    background: var(--bg-panel);
+    border: 1px solid var(--border-subtle);
+    border-radius: 6px;
+    color: #fff;
+    font-family: var(--font-sans);
+    font-size: 13px;
+    cursor: pointer;
+}
+
+.btn:disabled {
+    opacity: 0.5;
+    cursor: default;
+}
+
+.btn:focus-visible,
+.select:focus-visible,
+.input:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+}
+
+.config {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    max-width: 520px;
+    padding: 14px;
+    border: 1px solid var(--border-subtle);
+    border-radius: 8px;
+}
+
+.field {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    font-family: var(--font-sans);
+    font-size: 12px;
+    color: #c7c7c7;
+}
+
+.check {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-family: var(--font-sans);
+    font-size: 13px;
+    color: #e0e0e0;
+}
+
+.row {
+    display: flex;
+    gap: 8px;
+}
+
+.log {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    min-height: 0;
+    overflow-y: auto;
+}
+
+.user,
+.assistant {
+    max-width: 80%;
+    margin: 0;
+    padding: 8px 12px;
+    border-radius: 8px;
+    font-family: var(--font-sans);
+    font-size: 14px;
+    line-height: 1.45;
+    overflow-wrap: anywhere;
+}
+
+.user {
+    white-space: pre-wrap;
+    align-self: flex-end;
+    background: var(--accent);
+    color: #fff;
+}
+
+.assistant {
+    align-self: flex-start;
+    background: var(--bg-panel);
+    color: #f2f2f2;
+}
+
+.tools {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    gap: 6px;
+}
+
+.toolArgs {
+    color: #7d8086;
+}
+
+.tool {
+    max-width: 90%;
+    padding: 4px 10px;
+    border: 1px solid var(--border-subtle);
+    border-radius: 6px;
+    font-family: var(--font-sans);
+    font-size: 12px;
+    color: #c7c7c7;
+}
+
+.tool summary {
+    display: flex;
+    gap: 10px;
+    cursor: pointer;
+}
+
+.toolName {
+    font-weight: 600;
+    color: #e0e0e0;
+}
+
+.denied .toolState,
+.error {
+    color: #ff8a80;
+}
+
+.pending_approval .toolState {
+    color: #ffd180;
+}
+
+.pre {
+    margin: 6px 0;
+    max-height: 220px;
+    overflow: auto;
+    font-size: 11px;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+
+.approval {
+    align-self: flex-start;
+    max-width: 90%;
+    padding: 10px 12px;
+    border: 1px solid #ffd180;
+    border-radius: 8px;
+    font-family: var(--font-sans);
+    font-size: 13px;
+    color: #f2f2f2;
+}
+
+.approval p {
+    margin: 0;
+}
+
+.note {
+    margin: 0;
+    font-family: var(--font-sans);
+    font-size: 12px;
+    color: #9a9a9a;
+}
+
+.error {
+    margin: 0;
+    font-family: var(--font-sans);
+    font-size: 13px;
+}
+
+.composer {
+    display: flex;
+    gap: 8px;
+}
+
+.tool[open] {
+    flex-basis: 100%;
+}
