@@ -11,10 +11,11 @@ br-wiki = { path = "../br-wiki" }
 axum = "0.8"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "signal", "fs"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "signal", "fs", "sync", "time", "io-util", "process"] }
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "http2", "charset", "json", "gzip", "brotli", "deflate", "stream"] }
 tower-http = { version = "0.6", features = ["cors", "fs"] }
 tracing = "0.1"
+tower = { version = "0.5", features = ["util"] }
 sha1 = "0.10"
 futures-util = "0.3"
 tokio-util = { version = "0.7", features = ["io"] }

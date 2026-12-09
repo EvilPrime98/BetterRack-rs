@@ -2,6 +2,8 @@
 //! rescanOnStartup}` is saved with `PUT /api/settings`; library folders add/remove through their own
 //! endpoints and rescan afterwards. The draft resets whenever the stored settings change.
 //!
+//! The Assistant section configures Oracle (`/api/oracle/config`); it saves on its own button.
+//!
 //! The Server section shows what the app is attached to and offers "Change server"
 //! and (in remote mode) "Unlink server". Remote mode has no native folder picker (the paths belong
 //! to the remote machine), so "Browse…" is hidden there.
@@ -11,6 +13,8 @@ use gpui::{
     SharedString, StatefulInteractiveElement, Styled, Subscription, Window, div,
     prelude::FluentBuilder as _, px, rgb,
 };
+
+use serde_json::{Value, json};
 
 use crate::api::{ApiClient, ApiResult};
 use crate::model::{IdentifySource, MetronStatus, SettingsUpdate};
@@ -27,6 +31,13 @@ use crate::ui::{theme, toast};
 
 const STRETCH_PAGES_HINT: &str = "In horizontal reading modes, slightly stretch pages that nearly match the screen, hiding the side strips.";
 const SOURCE_HINT: &str = "Only the chosen source is used. Comics already identified keep their metadata until you re-identify them.";
+/// Oracle provider ids as the server knows them, with their button labels.
+const ORACLE_PROVIDERS: [(&str, &str); 3] = [
+    ("openai", "OpenAI-compatible"),
+    ("anthropic", "Anthropic"),
+    ("claude-cli", "Claude subscription (CLI)"),
+];
+
 const SOURCES: [(IdentifySource, &str); 3] = [
     (IdentifySource::Wiki, "Wiki"),
     (IdentifySource::Metron, "Metron"),
@@ -65,6 +76,14 @@ pub struct SettingsPage {
     identify_source: IdentifySource,
     rescan_on_startup: bool,
     rotating_fetch: bool,
+    oracle_provider: String,
+    oracle_read_only: bool,
+    oracle_admin: bool,
+    oracle_has_key: bool,
+    oracle_base_url: Entity<TextInput>,
+    oracle_model: Entity<TextInput>,
+    oracle_key: Entity<TextInput>,
+    oracle_prompt: Entity<TextInput>,
     settings_error: String,
     folder_error: String,
     /// True while a native folder dialog is open; blocks re-triggering Browse.
@@ -82,6 +101,11 @@ impl SettingsPage {
             .new(|cx| TextInput::new("/path/to/downloads", cx).with_value(s.download_dir.clone()));
         let folder_path = cx.new(|cx| TextInput::new("Folder path", cx));
         let metron_key = cx.new(|cx| TextInput::new("Metron API key", cx));
+        let oracle_base_url = cx.new(|cx| TextInput::new("Base URL (blank for the default)", cx));
+        let oracle_model = cx.new(|cx| TextInput::new("Model", cx));
+        let oracle_key = cx.new(|cx| TextInput::new("API key (write-only)", cx));
+        let oracle_prompt =
+            cx.new(|cx| TextInput::new("System prompt (blank for the default)", cx));
         let subs = vec![
             cx.subscribe(&metron_key, |this, _, ev: &TextInputEvent, cx| {
                 if matches!(ev, TextInputEvent::Submit) {
@@ -109,13 +133,96 @@ impl SettingsPage {
             identify_source: s.identify_source,
             rescan_on_startup: s.rescan_on_startup,
             rotating_fetch: s.rotating_fetch,
+            oracle_provider: String::new(),
+            oracle_read_only: false,
+            oracle_admin: true,
+            oracle_has_key: false,
+            oracle_base_url,
+            oracle_model,
+            oracle_key,
+            oracle_prompt,
             settings_error: String::new(),
             folder_error: String::new(),
             picker_open: false,
             _subs: subs,
         };
         page.refresh_metron(cx);
+        page.refresh_oracle(cx);
         page
+    }
+
+    fn oracle_call<F, Fut>(&mut self, cx: &mut Context<Self>, call: F, saved: bool)
+    where
+        F: FnOnce(ApiClient) -> Fut + Send + 'static,
+        Fut: std::future::Future<Output = ApiResult<Value>> + Send + 'static,
+    {
+        let Some(client) = self.stores.settings.read(cx).client.clone() else {
+            return;
+        };
+        cx.spawn(async move |this, cx| {
+            let result = crate::runtime::run(call(client)).await;
+            this.update(cx, |this, cx| {
+                match result {
+                    Ok(status) => {
+                        this.apply_oracle(&status, cx);
+                        if saved {
+                            toast::success(cx, "Assistant settings saved");
+                        }
+                    }
+                    Err(e) => toast::error(cx, e.to_string()),
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn refresh_oracle(&mut self, cx: &mut Context<Self>) {
+        self.oracle_call(cx, |c| async move { c.oracle_status().await }, false);
+    }
+
+    fn apply_oracle(&mut self, v: &Value, cx: &mut Context<Self>) {
+        let text = |k: &str| v[k].as_str().unwrap_or("").to_string();
+        self.oracle_provider = text("provider");
+        self.oracle_read_only = v["readOnly"].as_bool().unwrap_or(false);
+        self.oracle_admin = v["admin"].as_bool().unwrap_or(false);
+        self.oracle_has_key = v["hasKey"].as_bool().unwrap_or(false);
+        self.oracle_base_url
+            .update(cx, |i, cx| i.set_value(text("baseUrl"), cx));
+        self.oracle_model
+            .update(cx, |i, cx| i.set_value(text("model"), cx));
+        self.oracle_prompt
+            .update(cx, |i, cx| i.set_value(text("systemPrompt"), cx));
+        self.oracle_key.update(cx, |i, cx| i.set_value("", cx));
+    }
+
+    fn save_oracle(&mut self, cx: &mut Context<Self>) {
+        let text = |e: &Entity<TextInput>| e.read(cx).value().to_string();
+        let mut body = json!({
+            "provider": self.oracle_provider,
+            "baseUrl": text(&self.oracle_base_url),
+            "model": text(&self.oracle_model),
+            "systemPrompt": text(&self.oracle_prompt),
+            "readOnly": self.oracle_read_only,
+        });
+        let key = text(&self.oracle_key);
+        if !key.trim().is_empty() {
+            body["apiKey"] = json!(key.trim());
+        }
+        self.oracle_call(
+            cx,
+            move |c| async move { c.oracle_save_config(body).await },
+            true,
+        );
+    }
+
+    fn clear_oracle_key(&mut self, cx: &mut Context<Self>) {
+        self.oracle_call(
+            cx,
+            |c| async move { c.oracle_save_config(json!({ "clearApiKey": true })).await },
+            false,
+        );
     }
 
     fn refresh_metron(&mut self, cx: &mut Context<Self>) {
@@ -726,6 +833,76 @@ impl Render for SettingsPage {
                     ))),
             );
 
+        let uses_key = matches!(self.oracle_provider.as_str(), "openai" | "anthropic");
+        let assistant = Self::section("Assistant", "Oracle, the librarian chat.")
+            .when(!self.oracle_admin, |s| {
+                s.child(Self::hint("Only the admin can change these settings."))
+            })
+            .child(Self::label("Provider"))
+            .child(
+                div()
+                    .id("oracle-provider")
+                    .self_start()
+                    .flex()
+                    .gap(px(8.0))
+                    .children(ORACLE_PROVIDERS.map(|(value, label)| {
+                        button(
+                            label,
+                            label,
+                            if self.oracle_provider == value {
+                                ButtonVariant::Classic
+                            } else {
+                                ButtonVariant::Secondary
+                            },
+                            cx.listener(move |this, _, _, cx| {
+                                this.oracle_provider = value.to_string();
+                                cx.notify();
+                            }),
+                        )
+                    })),
+            )
+            .when(uses_key, |s| {
+                s.child(Self::label("Base URL"))
+                    .child(div().flex().child(Self::field(&self.oracle_base_url)))
+            })
+            .child(Self::label("Model"))
+            .child(div().flex().child(Self::field(&self.oracle_model)))
+            .when(uses_key, |s| {
+                s.child(Self::label(if self.oracle_has_key {
+                    "API key (set; blank keeps it)"
+                } else {
+                    "API key (not set)"
+                }))
+                .child(div().flex().child(Self::field(&self.oracle_key)))
+            })
+            .child(checkbox(
+                "oracle-read-only",
+                "Read-only: Oracle can look but not change anything",
+                self.oracle_read_only,
+                cx.listener_toggle(|this, on, _| this.oracle_read_only = on),
+            ))
+            .child(Self::label("System prompt"))
+            .child(div().flex().child(Self::field(&self.oracle_prompt)))
+            .child(
+                div()
+                    .flex()
+                    .gap(px(8.0))
+                    .child(button(
+                        "oracle-save",
+                        "Save assistant",
+                        ButtonVariant::Secondary,
+                        cx.listener(|this, _, _, cx| this.save_oracle(cx)),
+                    ))
+                    .when(self.oracle_has_key, |d| {
+                        d.child(button(
+                            "oracle-clear-key",
+                            "Clear key",
+                            ButtonVariant::Secondary,
+                            cx.listener(|this, _, _, cx| this.clear_oracle_key(cx)),
+                        ))
+                    }),
+            );
+
         let unsaved = self.settings_error.is_empty() && self.is_dirty(cx);
         let header = div()
             .flex()
@@ -805,6 +982,7 @@ impl Render for SettingsPage {
                             .child(reading)
                             .child(downloads)
                             .child(store)
+                            .child(assistant)
                             .child(server),
                     ),
             )

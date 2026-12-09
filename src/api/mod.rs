@@ -818,3 +818,72 @@ mod tests {
         assert_eq!(uids, ["a", "b", "c"]);
     }
 }
+
+/// Oracle, the librarian chat. Bodies stay JSON: the page reads the few fields it shows.
+/// Local mode has no admin key to send; a remote server that sets `BR_ADMIN_KEY` is administered
+/// from a client that has the same variable in its environment.
+impl ApiClient {
+    fn oracle_request(&self, method: Method, segments: &[&str]) -> RequestBuilder {
+        let mut path = vec!["api", "oracle"];
+        path.extend_from_slice(segments);
+        let rb = self.request(method, &path);
+        match std::env::var("BR_ADMIN_KEY") {
+            Ok(key) if !key.is_empty() => rb.header("x-br-admin-key", key),
+            _ => rb,
+        }
+    }
+
+    pub async fn oracle_status(&self) -> ApiResult<serde_json::Value> {
+        self.json(self.oracle_request(Method::GET, &["status"]))
+            .await
+    }
+
+    pub async fn oracle_save_config(
+        &self,
+        body: serde_json::Value,
+    ) -> ApiResult<serde_json::Value> {
+        self.json(self.oracle_request(Method::PUT, &["config"]).json(&body))
+            .await
+    }
+
+    pub async fn oracle_conversations(&self) -> ApiResult<Vec<serde_json::Value>> {
+        self.json(self.oracle_request(Method::GET, &["conversations"]))
+            .await
+    }
+
+    pub async fn oracle_new_conversation(&self) -> ApiResult<serde_json::Value> {
+        self.json(self.oracle_request(Method::POST, &["conversations"]))
+            .await
+    }
+
+    pub async fn oracle_conversation(&self, id: &str) -> ApiResult<serde_json::Value> {
+        self.json(self.oracle_request(Method::GET, &["conversations", id]))
+            .await
+    }
+
+    pub async fn oracle_delete_conversation(&self, id: &str) -> ApiResult<()> {
+        self.done(self.oracle_request(Method::DELETE, &["conversations", id]))
+            .await
+    }
+
+    /// Starts a turn and returns at once; the page polls the conversation for the answer.
+    pub async fn oracle_send(&self, id: &str, text: &str) -> ApiResult<()> {
+        let rb = self
+            .oracle_request(Method::POST, &["conversations", id, "messages"])
+            .query(&[("stream", "false")])
+            .json(&json!({ "text": text }));
+        self.done(rb).await
+    }
+
+    pub async fn oracle_approvals(&self) -> ApiResult<Vec<serde_json::Value>> {
+        self.json(self.oracle_request(Method::GET, &["approvals"]))
+            .await
+    }
+
+    pub async fn oracle_answer(&self, call_id: &str, approve: bool) -> ApiResult<()> {
+        let rb = self
+            .oracle_request(Method::POST, &["approvals", call_id])
+            .json(&json!({ "approve": approve }));
+        self.done(rb).await
+    }
+}

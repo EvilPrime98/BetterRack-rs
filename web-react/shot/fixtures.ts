@@ -87,7 +87,56 @@ const update: IServerUpdateInfo = {
     url: null,
 };
 
+const oracleStatus = {
+    configured: true,
+    provider: 'openai',
+    baseUrl: '',
+    model: 'gpt-4o-mini',
+    systemPrompt: '',
+    readOnly: false,
+    hasKey: true,
+    admin: true,
+};
+
+const oracleConversation = {
+    id: 'c1',
+    title: 'how much Batman is there in my library?',
+    createdAt: 1,
+    updatedAt: 2,
+    messages: [
+        { role: 'user', text: 'how much Batman is there in my library?' },
+        {
+            role: 'assistant',
+            text: '',
+            calls: [
+                { id: 't1', name: 'library_by_series', args: { limit: 30, offset: 0 } },
+                { id: 't2', name: 'library_index', args: {} },
+                { id: 't3', name: 'library_by_series', args: { limit: 30, offset: 30 } },
+            ],
+        },
+        {
+            role: 'tool',
+            results: [
+                { callId: 't1', name: 'library_by_series', content: '{}', state: 'done' },
+                { callId: 't2', name: 'library_index', content: '{}', state: 'done' },
+                { callId: 't3', name: 'library_by_series', content: '{}', state: 'done' },
+            ],
+        },
+        {
+            role: 'assistant',
+            text: '**In the Batman folder:** about 41 volumes.\n- **Classic run:** *Batman Vol.1* #1-400, in three big files.\n- **Modern era:**\n  - Chip Zdarsky, v1-v7 (`Batman_2022`).\n\nThis count is a minimum.',
+            calls: [],
+        },
+    ],
+};
+
 export const FIXTURES: Record<string, unknown> = {
+    '/api/oracle/status': oracleStatus,
+    '/api/oracle/conversations': [{ id: 'c1', title: oracleConversation.title, updatedAt: 2 }],
+    '/api/oracle/conversations/c1': oracleConversation,
+    '/api/oracle/approvals': [
+        { callId: 'a1', conversationId: 'c1', name: 'library_delete_comic', args: { path: 'Batman/Batman Vol.1 #1.cbz' } },
+    ],
     '/api/library': library,
     '/api/library/by-series': library,
     '/api/library/recent': recent,

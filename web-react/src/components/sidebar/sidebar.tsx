@@ -10,6 +10,7 @@ import { SidebarSearch } from './sidebar-search';
 import { Footer } from '@/components/footer/footer';
 import { PinIcon } from '@/icons/pin.icon';
 import { GearIcon } from '@/icons/gear.icon';
+import { WandIcon } from '@/icons/wand.icon';
 import { ShopIcon } from '@/icons/shop.icon';
 import { DownloadIcon } from '@/icons/download.icon';
 import { BookmarkIcon } from '@/icons/bookmark.icon';
@@ -169,6 +170,10 @@ export function SideBar() {
                             <Link to="/settings" className={styles.item} onClick={closeSidebar}>
                                 <GearIcon size={16} />
                                 <span>Settings</span>
+                            </Link>
+                            <Link to="/oracle" className={styles.item} onClick={closeSidebar}>
+                                <WandIcon size={16} />
+                                <span>Oracle</span>
                             </Link>
                         </div>
 

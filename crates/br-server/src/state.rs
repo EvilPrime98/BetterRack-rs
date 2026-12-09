@@ -1,6 +1,7 @@
 use crate::bookmarks::Bookmarks;
 use crate::downloaded::Downloaded;
 use crate::metron::Metron;
+use crate::oracle::Oracle;
 use crate::pull_list::PullList;
 use br_core::archive::Archives;
 use br_core::comic_data::ComicDataStore;
@@ -34,6 +35,7 @@ pub struct AppState {
     pub bookmarks: Arc<Bookmarks>,
     pub pull_list: Arc<PullList>,
     pub downloaded: Arc<Downloaded>,
+    pub oracle: Arc<Oracle>,
 }
 
 /// Network behaviour of the store client and the download engine. The defaults are the
@@ -147,6 +149,10 @@ impl AppState {
         );
         let bookmarks = Arc::new(Bookmarks::open(&config.data_dir));
         let pull_list = Arc::new(PullList::open(&config.data_dir));
+        let oracle = Arc::new(Oracle::open(
+            &config.data_dir,
+            std::env::var("BR_ADMIN_KEY").ok().filter(|k| !k.is_empty()),
+        ));
         Ok(Self {
             config: Arc::new(config),
             prefs,
@@ -162,6 +168,7 @@ impl AppState {
             bookmarks,
             pull_list,
             downloaded,
+            oracle,
         })
     }
 

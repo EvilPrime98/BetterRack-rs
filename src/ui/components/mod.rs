@@ -5,6 +5,7 @@ pub mod comic_card;
 pub mod dropdown;
 pub mod folder_card;
 pub mod items_grid;
+pub mod markdown;
 pub mod smooth_scroll;
 pub mod store_card;
 pub mod tab_bar;

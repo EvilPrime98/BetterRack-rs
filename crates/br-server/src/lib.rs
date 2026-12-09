@@ -9,6 +9,7 @@ pub mod library;
 pub mod metron;
 pub mod middleware;
 pub mod migrate;
+pub mod oracle;
 pub mod pull_list;
 pub mod reader;
 pub mod routes;
@@ -63,8 +64,13 @@ pub fn app(state: AppState) -> Router {
     app_with_web(state, web_dir_from_env())
 }
 
-pub fn app_with_web(state: AppState, web_dir: Option<PathBuf>) -> Router {
-    let router = Router::new()
+/// The API routes without auth, CORS or the web client. Oracle replays its tool calls on this.
+pub fn api_router(state: AppState) -> Router {
+    core_routes(&state).with_state(state)
+}
+
+fn core_routes(state: &AppState) -> Router<AppState> {
+    Router::new()
         .route("/healthz", get(healthz))
         .route(
             "/api/settings",
@@ -194,7 +200,11 @@ pub fn app_with_web(state: AppState, web_dir: Option<PathBuf>) -> Router {
         .route("/read/{uuid}", get(reader::get))
         .route("/read/{uuid}/refresh", get(reader::refresh))
         .route("/read/{uuid}/bookmarks", get(reader::bookmarks))
-        .route("/read/{uuid}/pages/{page}", get(reader::page));
+        .route("/read/{uuid}/pages/{page}", get(reader::page))
+}
+
+pub fn app_with_web(state: AppState, web_dir: Option<PathBuf>) -> Router {
+    let router = core_routes(&state).merge(oracle::routes());
     let router = match web_dir {
         Some(dir) => router.fallback_service(web_service(&dir)),
         None => router.fallback(not_found),
