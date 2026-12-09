@@ -31,6 +31,7 @@ pub enum Route {
     Recent,
     Reading,
     Browser,
+    Oracle,
 }
 
 impl Route {
@@ -57,6 +58,7 @@ impl Route {
             Self::Recent => "Recently added",
             Self::Reading => "Reading",
             Self::Browser => "Browser",
+            Self::Oracle => "Oracle",
         }
     }
 

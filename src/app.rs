@@ -27,6 +27,7 @@ use crate::ui::pages::browser::BrowserPage;
 use crate::ui::pages::downloads::DownloadsPage;
 use crate::ui::pages::library::LibraryPage;
 use crate::ui::pages::lists::{ListPage, Source};
+use crate::ui::pages::oracle::OraclePage;
 use crate::ui::pages::pull_list::PullListPage;
 use crate::ui::pages::reader::ReaderPage;
 use crate::ui::pages::settings::SettingsPage;
@@ -101,6 +102,7 @@ enum Page {
     Store(Entity<StorePage>),
     Downloads(Entity<DownloadsPage>),
     PullList(Entity<PullListPage>),
+    Oracle(Entity<OraclePage>),
     Browser(Entity<BrowserPage>),
     Placeholder,
 }
@@ -628,6 +630,7 @@ impl AppRoot {
                 ));
                 Page::PullList(page)
             }
+            Route::Oracle => Page::Oracle(cx.new(|cx| OraclePage::new(self.stores.clone(), cx))),
             Route::Browser => match self.client.clone() {
                 Some(client) if webview::available() => {
                     let stores = self.stores.clone();
@@ -823,6 +826,7 @@ impl Render for AppRoot {
             Page::Store(page) if !failed => AnyView::from(page.clone()).into_any_element(),
             Page::Downloads(page) if !failed => AnyView::from(page.clone()).into_any_element(),
             Page::PullList(page) if !failed => AnyView::from(page.clone()).into_any_element(),
+            Page::Oracle(page) if !failed => AnyView::from(page.clone()).into_any_element(),
             Page::Browser(page) if !failed => AnyView::from(page.clone()).into_any_element(),
             _ => self.placeholder(cx),
         };
@@ -1011,6 +1015,7 @@ fn dev_route() -> Option<Route> {
             "recent" => Route::Recent,
             "reading" => Route::Reading,
             "browser" => Route::Browser,
+            "oracle" => Route::Oracle,
             _ => return None,
         },
     })

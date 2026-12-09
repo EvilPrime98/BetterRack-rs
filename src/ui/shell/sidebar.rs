@@ -251,13 +251,23 @@ impl Render for Sidebar {
                 .flex()
                 .flex_col()
                 .flex_none()
-                .child(Self::section("User").child(self.nav_item(
-                    "nav-settings",
-                    "Settings",
-                    Icon::Gear,
-                    Route::Settings,
-                    cx,
-                )))
+                .child(
+                    Self::section("User")
+                        .child(self.nav_item(
+                            "nav-settings",
+                            "Settings",
+                            Icon::Gear,
+                            Route::Settings,
+                            cx,
+                        ))
+                        .child(self.nav_item(
+                            "nav-oracle",
+                            "Oracle",
+                            Icon::Wand,
+                            Route::Oracle,
+                            cx,
+                        )),
+                )
                 .child(
                     Self::section("Store")
                         .child(self.nav_item("nav-store", "Store", Icon::Shop, Route::Store, cx))
