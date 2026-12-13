@@ -427,8 +427,59 @@
     border-top: 1px solid rgba(255, 255, 255, 0.08);
 }
 
-.section .groupByDropdown {
-    width: calc(100% - 50px);
+.nav {
+    min-height: 0;
+    overflow-y: auto;
+}
+
+.library {
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+    min-height: 232px;
+    gap: 8px;
+    padding-top: 8px;
+    border-top: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.libraryHeader {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 10px;
+}
+
+.structureSwitch {
+    display: flex;
+    gap: 2px;
+    padding: 2px;
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    border-radius: 8px;
+}
+
+.structureOption {
+    padding: 3px 10px;
+    border: none;
+    border-radius: 6px;
+    background: transparent;
+    color: #9a9a9a;
+    font-family: var(--font-sans);
+    font-size: 12px;
+    cursor: pointer;
+}
+
+.structureOption:hover {
+    background-color: rgba(255, 255, 255, 0.06);
+}
+
+.structureOption[aria-pressed='true'] {
+    background-color: rgba(255, 255, 255, 0.1);
+    color: #fff;
+}
+
+.structureOption:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
 }
 
 .sectionTitle {
@@ -606,6 +657,15 @@
         overscroll-behavior: contain;
     }
 
+    .nav {
+        flex-shrink: 0;
+        overflow: visible;
+    }
+
+    .library {
+        flex: 1 0 auto;
+    }
+
     .list {
         flex: 1 0 auto;
         overflow: visible;
@@ -623,7 +683,7 @@
     .groupHeaderToggle,
     .searchBox,
     .refreshButton,
-    .section .groupByDropdown button {
+    .structureOption {
         min-height: var(--touch-target);
     }
 
