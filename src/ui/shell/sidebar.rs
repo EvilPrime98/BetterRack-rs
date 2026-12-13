@@ -1,13 +1,13 @@
-//! `SideBar`: group-by switch, nav links, search, refresh button and the
-//! virtualized folder/series list.
+//! `SideBar`: nav links, then the library block (group-by switch, search and the virtualized
+//! folder/series list), with the refresh button pinned at the bottom.
 
 use std::collections::HashSet;
 use std::rc::Rc;
 
 use gpui::{
-    AppContext as _, Context, Entity, EventEmitter, InteractiveElement, IntoElement, ParentElement,
-    Render, SharedString, StatefulInteractiveElement, Styled, UniformListScrollHandle, Window,
-    deferred, div, prelude::*, px, rgb, rgba, uniform_list,
+    AppContext as _, Context, ElementId, Entity, EventEmitter, InteractiveElement, IntoElement,
+    ParentElement, Render, SharedString, StatefulInteractiveElement, Styled,
+    UniformListScrollHandle, Window, div, prelude::*, px, rgb, rgba, uniform_list,
 };
 
 use crate::model::LibraryStructure;
@@ -20,7 +20,13 @@ use crate::ui::icons::{Icon, icon};
 use crate::ui::text::capitalize_words;
 use crate::ui::theme;
 
-const ROW_H: f32 = 36.0;
+const GUTTER: f32 = 12.0;
+/// Space inside a box before its content, so all icons and titles share one left edge.
+const INSET: f32 = 10.0;
+const ITEM_H: f32 = 32.0;
+const ROW_H: f32 = ITEM_H + 2.0;
+/// The library block never gets shorter than this; the nav above it scrolls instead.
+const LIBRARY_MIN_H: f32 = 232.0;
 
 #[derive(Clone)]
 enum Row {
@@ -48,7 +54,6 @@ pub struct Sidebar {
     expanded_rev: u64,
     scroll: UniformListScrollHandle,
     memo: Option<RowsMemo>,
-    group_menu_open: bool,
     pub current: Route,
 }
 
@@ -102,7 +107,6 @@ impl Sidebar {
             expanded_rev: 0,
             scroll: UniformListScrollHandle::new(),
             memo: None,
-            group_menu_open: false,
             current: Route::home(),
         }
     }
@@ -165,6 +169,18 @@ impl Sidebar {
         );
     }
 
+    fn set_structure(&mut self, value: LibraryStructure, cx: &mut Context<Self>) {
+        if self.stores.library.read(cx).structure == value {
+            return;
+        }
+        self.stores
+            .prefs
+            .update(cx, |p, cx| p.update(cx, |p| p.structure = value));
+        self.stores
+            .library
+            .update(cx, |s, cx| s.set_structure(value, cx));
+    }
+
     fn nav_item(
         &self,
         id: &'static str,
@@ -173,52 +189,94 @@ impl Sidebar {
         route: Route,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let active = self.current == route;
-        div()
-            .id(id)
-            .flex()
-            .items_center()
-            .w_full()
-            .gap(px(10.0))
-            .px(px(10.0))
-            .py(px(9.0))
-            .rounded(px(6.0))
-            .cursor_pointer()
-            .text_size(px(14.0))
-            .text_color(if active {
-                theme::accent()
-            } else {
-                rgb(0xd8d8d8)
-            })
-            .hover(|s| s.bg(rgba(0xffffff0f)))
+        item(id, glyph, self.current == route)
             .on_click(cx.listener(move |this, _, _, cx| this.go(route.clone(), cx)))
-            .child(icon(glyph, px(16.0)).text_color(if active {
-                theme::accent()
-            } else {
-                rgb(0xd8d8d8)
-            }))
             .child(capitalize_words(label))
+    }
+
+    fn structure_switch(structure: LibraryStructure, cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .flex()
+            .gap(px(2.0))
+            .p(px(2.0))
+            .rounded(px(8.0))
+            .border_1()
+            .border_color(theme::border_subtle())
+            .children(
+                [
+                    (LibraryStructure::Folders, "Folders"),
+                    (LibraryStructure::Series, "Series"),
+                ]
+                .map(|(value, label)| {
+                    let selected = value == structure;
+                    div()
+                        .id(label)
+                        .px(px(10.0))
+                        .py(px(3.0))
+                        .rounded(px(6.0))
+                        .cursor_pointer()
+                        .text_size(px(12.0))
+                        .text_color(if selected {
+                            theme::text()
+                        } else {
+                            theme::text_muted()
+                        })
+                        .when(selected, |s| s.bg(rgba(0xffffff1a)))
+                        .when(!selected, |s| s.hover(|s| s.bg(rgba(0xffffff0f))))
+                        .on_click(cx.listener(move |this, _, _, cx| this.set_structure(value, cx)))
+                        .child(label)
+                }),
+            )
+    }
+
+    fn section_title(title: &'static str) -> gpui::Div {
+        div()
+            .px(px(INSET))
+            .text_size(px(11.0))
+            .font_weight(gpui::FontWeight::BOLD)
+            .text_color(rgb(0x8a8a8a))
+            .child(title.to_uppercase())
     }
 
     fn section(title: &'static str) -> gpui::Div {
         div()
             .flex()
             .flex_col()
-            .gap(px(2.0))
-            .p(px(10.0))
             .flex_none()
+            .gap(px(1.0))
+            .px(px(GUTTER))
+            .py(px(8.0))
             .border_t_1()
-            .border_color(rgba(0xffffff14))
-            .child(
-                div()
-                    .px(px(10.0))
-                    .py(px(4.0))
-                    .text_size(px(11.0))
-                    .font_weight(gpui::FontWeight::BOLD)
-                    .text_color(rgb(0x8a8a8a))
-                    .child(title.to_uppercase()),
-            )
+            .border_color(theme::border_subtle())
+            .child(Self::section_title(title).pb(px(4.0)))
     }
+}
+
+fn item(id: impl Into<ElementId>, glyph: Icon, active: bool) -> gpui::Stateful<gpui::Div> {
+    let tone = if active {
+        theme::accent()
+    } else {
+        rgb(0xd8d8d8)
+    };
+    div()
+        .id(id)
+        .flex()
+        .items_center()
+        .flex_none()
+        .gap(px(10.0))
+        .w_full()
+        .h(px(ITEM_H))
+        .px(px(INSET))
+        .rounded(px(6.0))
+        .cursor_pointer()
+        .text_size(px(14.0))
+        .text_color(tone)
+        .when(active, |s| {
+            s.bg(rgba(0x34c3d11f))
+                .font_weight(gpui::FontWeight::SEMIBOLD)
+        })
+        .when(!active, |s| s.hover(|s| s.bg(rgba(0xffffff0f))))
+        .child(icon(glyph, px(16.0)).text_color(tone))
 }
 
 impl Render for Sidebar {
@@ -246,11 +304,13 @@ impl Render for Sidebar {
             None => "Refresh Libraries".into(),
         };
 
-        let folded = (!compact).then(|| {
+        let nav = (!compact).then(|| {
             div()
+                .id("sidebar-nav")
                 .flex()
                 .flex_col()
-                .flex_none()
+                .min_h_0()
+                .overflow_y_scroll()
                 .child(
                     Self::section("User")
                         .child(self.nav_item(
@@ -306,39 +366,37 @@ impl Render for Sidebar {
                             self.nav_item("nav-browser", "Browser", Icon::Globe, Route::Browser, cx)
                         }))
                         .child(
-                            div()
-                                .id("nav-open-file")
-                                .flex()
-                                .items_center()
-                                .w_full()
-                                .gap(px(10.0))
-                                .px(px(10.0))
-                                .py(px(9.0))
-                                .rounded(px(6.0))
-                                .cursor_pointer()
-                                .text_size(px(14.0))
-                                .text_color(rgb(0xd8d8d8))
-                                .hover(|s| s.bg(rgba(0xffffff0f)))
+                            item("nav-open-file", Icon::Folder, false)
                                 .on_click(cx.listener(|_, _, _, cx| cx.emit(OpenFile)))
-                                .child(icon(Icon::Folder, px(16.0)).text_color(rgb(0xd8d8d8)))
                                 .child("Open file…"),
                         ),
                 )
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(8.0))
-                        .h(px(34.0))
-                        .mx(px(16.0))
-                        .mt(px(10.0))
-                        .px(px(12.0))
-                        .rounded_full()
-                        .border_1()
-                        .border_color(rgba(0xffffff24))
-                        .child(icon(Icon::Search, px(16.0)).text_color(rgb(0x8a8a8a)))
-                        .child(self.search.clone()),
-                )
+        });
+
+        let search = (!compact).then(|| {
+            div()
+                .flex()
+                .items_center()
+                .flex_none()
+                .gap(px(10.0))
+                .h(px(34.0))
+                .mx(px(GUTTER))
+                .px(px(INSET))
+                .rounded(px(6.0))
+                .border_1()
+                .border_color(theme::border_subtle())
+                .bg(rgba(0xffffff0a))
+                .child(icon(Icon::Search, px(16.0)).text_color(rgb(0x8a8a8a)))
+                .child(self.search.clone())
+        });
+
+        let refresh = (!compact).then(|| {
+            div()
+                .flex_none()
+                .px(px(GUTTER))
+                .py(px(10.0))
+                .border_t_1()
+                .border_color(theme::border_subtle())
                 .child(
                     div()
                         .id("refresh-library")
@@ -346,9 +404,7 @@ impl Render for Sidebar {
                         .items_center()
                         .justify_center()
                         .h(px(34.0))
-                        .mx(px(16.0))
-                        .my(px(10.0))
-                        .rounded_full()
+                        .rounded(px(6.0))
                         .border_1()
                         .border_color(if busy {
                             rgba(0x34c3d173)
@@ -394,92 +450,48 @@ impl Render for Sidebar {
                         _ => None,
                     };
                     range
-                        .map(|ix| match rows_for_list[ix].clone() {
-                            Row::Group {
-                                uid,
-                                name,
-                                expanded,
-                            } => {
-                                let toggle = uid.clone();
-                                div()
-                                    .id(SharedString::from(format!("group-{uid}")))
-                                    .flex()
-                                    .items_center()
-                                    .gap(px(10.0))
-                                    .w_full()
-                                    .h(px(ROW_H))
-                                    .px(px(20.0))
-                                    .cursor_pointer()
-                                    .text_size(px(14.0))
-                                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                                    .text_color(rgb(0xd8d8d8))
-                                    .hover(|s| s.bg(rgba(0xffffff0f)))
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        if !this.expanded.remove(&toggle) {
-                                            this.expanded.insert(toggle.clone());
-                                        }
-                                        this.expanded_rev += 1;
-                                        cx.notify();
-                                    }))
-                                    .child(icon(Icon::Folder, px(16.0)).text_color(rgb(0xd8d8d8)))
-                                    .child(
-                                        div()
-                                            .flex_1()
-                                            .min_w_0()
-                                            .truncate()
-                                            .child(capitalize_words(&name)),
-                                    )
-                                    .child(
-                                        icon(
-                                            if expanded {
-                                                Icon::ChevronDown
-                                            } else {
-                                                Icon::ChevronRight
-                                            },
-                                            px(14.0),
+                        .map(|ix| {
+                            let row = match rows_for_list[ix].clone() {
+                                Row::Group {
+                                    uid,
+                                    name,
+                                    expanded,
+                                } => {
+                                    let id = SharedString::from(format!("group-{uid}"));
+                                    item(id, Icon::Folder, false)
+                                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            if !this.expanded.remove(&uid) {
+                                                this.expanded.insert(uid.clone());
+                                            }
+                                            this.expanded_rev += 1;
+                                            cx.notify();
+                                        }))
+                                        .child(entry_name(&name))
+                                        .child(
+                                            icon(
+                                                if expanded {
+                                                    Icon::ChevronDown
+                                                } else {
+                                                    Icon::ChevronRight
+                                                },
+                                                px(14.0),
+                                            )
+                                            .text_color(rgb(0x8a8a8a)),
                                         )
-                                        .text_color(rgb(0xd8d8d8)),
-                                    )
-                            }
-                            Row::Dir { uid, name, indent } => {
-                                let open = uid.clone();
-                                let active = active_uid.as_deref() == Some(uid.as_str());
-                                let tone = if active {
-                                    theme::accent()
-                                } else {
-                                    rgb(0xd8d8d8)
-                                };
-                                div()
-                                    .id(SharedString::from(format!("dir-{uid}")))
-                                    .flex()
-                                    .items_center()
-                                    .gap(px(10.0))
-                                    .w_full()
-                                    .h(px(ROW_H))
-                                    .pl(px(if indent { 34.0 } else { 20.0 }))
-                                    .pr(px(20.0))
-                                    .cursor_pointer()
-                                    .text_size(px(14.0))
-                                    .text_color(tone)
-                                    .when(active, |s| {
-                                        s.bg(rgba(0x34c3d11f))
-                                            .border_l_2()
-                                            .border_color(theme::accent())
-                                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                                    })
-                                    .hover(|s| s.bg(rgba(0xffffff0f)))
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.open_dir(open.clone(), cx)
-                                    }))
-                                    .child(icon(Icon::Folder, px(16.0)).text_color(tone))
-                                    .child(
-                                        div()
-                                            .flex_1()
-                                            .min_w_0()
-                                            .truncate()
-                                            .child(capitalize_words(&name)),
-                                    )
-                            }
+                                }
+                                Row::Dir { uid, name, indent } => {
+                                    let id = SharedString::from(format!("dir-{uid}"));
+                                    let active = active_uid.as_deref() == Some(uid.as_str());
+                                    item(id, Icon::Folder, active)
+                                        .when(indent, |s| s.pl(px(INSET + 16.0)))
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            this.open_dir(uid.clone(), cx)
+                                        }))
+                                        .child(entry_name(&name))
+                                }
+                            };
+                            div().w_full().h(px(ROW_H)).px(px(GUTTER)).child(row)
                         })
                         .collect()
                 }),
@@ -489,11 +501,27 @@ impl Render for Sidebar {
             .into_any_element()
         };
 
-        let menu_open = self.group_menu_open;
-        let structure_label = match structure {
-            LibraryStructure::Folders => "Folders",
-            LibraryStructure::Series => "Series",
-        };
+        let library = div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h(px(LIBRARY_MIN_H))
+            .gap(px(8.0))
+            .pt(px(8.0))
+            .border_t_1()
+            .border_color(theme::border_subtle())
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .flex_none()
+                    .px(px(GUTTER))
+                    .child(Self::section_title("Library"))
+                    .child(Self::structure_switch(structure, cx)),
+            )
+            .children(search)
+            .child(div().flex_1().min_h_0().pb(px(4.0)).child(list));
 
         div()
             .flex()
@@ -509,22 +537,28 @@ impl Render for Sidebar {
                     .flex()
                     .items_center()
                     .justify_between()
-                    .mx(px(16.0))
-                    .my(px(6.0))
-                    .child(button(
-                        "sidebar-compact",
-                        if compact { "Show More" } else { "Show Less" },
-                        ButtonVariant::Ghost,
-                        cx.listener(|this, _, _, cx| {
-                            this.stores.prefs.update(cx, |p, cx| {
-                                p.update(cx, |p| p.sidebar_compact = !p.sidebar_compact)
-                            });
-                        }),
-                    ))
+                    .flex_none()
+                    .px(px(GUTTER))
+                    .py(px(6.0))
+                    .child(
+                        button(
+                            "sidebar-compact",
+                            if compact { "Show More" } else { "Show Less" },
+                            ButtonVariant::Ghost,
+                            cx.listener(|this, _, _, cx| {
+                                this.stores.prefs.update(cx, |p, cx| {
+                                    p.update(cx, |p| p.sidebar_compact = !p.sidebar_compact)
+                                });
+                            }),
+                        )
+                        .min_w_0()
+                        // The button's 1 px border counts towards the shared left edge.
+                        .px(px(INSET - 1.0)),
+                    )
                     .child(
                         div()
                             .id("sidebar-pin")
-                            .p(px(6.0))
+                            .p(px(8.0))
                             .rounded(px(6.0))
                             .cursor_pointer()
                             .hover(|s| s.bg(rgba(0xffffff0f)))
@@ -540,139 +574,16 @@ impl Render for Sidebar {
                             })),
                     ),
             )
-            .child(
-                Self::section("Group by").child(
-                    div()
-                        .relative()
-                        .child(
-                            div()
-                                .id("group-by")
-                                .flex()
-                                .items_center()
-                                .justify_between()
-                                .px(px(10.0))
-                                .py(px(8.0))
-                                .rounded(px(6.0))
-                                .border_1()
-                                .border_color(if menu_open {
-                                    theme::accent()
-                                } else {
-                                    rgba(0xffffff1f)
-                                })
-                                .bg(rgba(0xffffff0a))
-                                .text_size(px(14.0))
-                                .text_color(rgb(0xd8d8d8))
-                                .cursor_pointer()
-                                .hover(|s| s.bg(rgba(0xffffff0f)))
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.group_menu_open = !this.group_menu_open;
-                                    cx.notify();
-                                }))
-                                .child(structure_label)
-                                .child(icon(Icon::ChevronDown, px(12.0)).text_color(rgb(0xd8d8d8))),
-                        )
-                        .when(menu_open, |s| {
-                            // Click-away backdrop: a bounds-based `on_mouse_down_out` on the wrapper
-                            // would also fire for clicks on the menu (it lies outside the wrapper's
-                            // bounds) and close it before the option's click lands.
-                            s.child(
-                                deferred(
-                                    div()
-                                        .absolute()
-                                        .top(px(-3000.0))
-                                        .left(px(-3000.0))
-                                        .w(px(8000.0))
-                                        .h(px(8000.0))
-                                        .occlude()
-                                        .on_mouse_down(
-                                            gpui::MouseButton::Left,
-                                            cx.listener(|this, _, _, cx| {
-                                                this.group_menu_open = false;
-                                                cx.notify();
-                                            }),
-                                        ),
-                                )
-                                .with_priority(11),
-                            )
-                            .child(
-                                deferred(
-                                    div()
-                                        .absolute()
-                                        .top(px(40.0))
-                                        .left_0()
-                                        .right_0()
-                                        .occlude()
-                                        .flex()
-                                        .flex_col()
-                                        .p(px(4.0))
-                                        .rounded(px(6.0))
-                                        .border_1()
-                                        .border_color(rgba(0xffffff24))
-                                        .bg(theme::bg_panel())
-                                        .shadow_lg()
-                                        .children(
-                                            [
-                                                (LibraryStructure::Folders, "Folders"),
-                                                (LibraryStructure::Series, "Series"),
-                                            ]
-                                            .into_iter()
-                                            .map(
-                                                |(value, label)| {
-                                                    let selected = value == structure;
-                                                    div()
-                                                        .id(label)
-                                                        .px(px(10.0))
-                                                        .py(px(7.0))
-                                                        .rounded(px(4.0))
-                                                        .cursor_pointer()
-                                                        .text_size(px(14.0))
-                                                        .text_color(if selected {
-                                                            theme::accent()
-                                                        } else {
-                                                            rgb(0xd8d8d8)
-                                                        })
-                                                        .hover(|s| s.bg(rgba(0xffffff0f)))
-                                                        .on_click(cx.listener(
-                                                            move |this, _, _, cx| {
-                                                                this.group_menu_open = false;
-                                                                if this
-                                                                    .stores
-                                                                    .library
-                                                                    .read(cx)
-                                                                    .structure
-                                                                    != value
-                                                                {
-                                                                    this.stores.prefs.update(
-                                                                        cx,
-                                                                        |p, cx| {
-                                                                            p.update(cx, |p| {
-                                                                                p.structure = value
-                                                                            })
-                                                                        },
-                                                                    );
-                                                                    this.stores.library.update(
-                                                                        cx,
-                                                                        |s, cx| {
-                                                                            s.set_structure(
-                                                                                value, cx,
-                                                                            )
-                                                                        },
-                                                                    );
-                                                                }
-                                                                cx.notify();
-                                                            },
-                                                        ))
-                                                        .child(label)
-                                                },
-                                            ),
-                                        ),
-                                )
-                                .with_priority(12),
-                            )
-                        }),
-                ),
-            )
-            .children(folded)
-            .child(div().flex_1().min_h_0().py(px(10.0)).child(list))
+            .children(nav)
+            .child(library)
+            .children(refresh)
     }
+}
+
+fn entry_name(name: &str) -> gpui::Div {
+    div()
+        .flex_1()
+        .min_w_0()
+        .truncate()
+        .child(capitalize_words(name))
 }
