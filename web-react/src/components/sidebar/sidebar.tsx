@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import styles from './sidebar.module.css';
 import { useSidebarStore } from '@/stores/sidebar.store';
@@ -17,10 +17,9 @@ import { BookmarkIcon } from '@/icons/bookmark.icon';
 import { BookOpenIcon } from '@/icons/book-open.icon';
 import { SeriesList } from './series-list';
 import { BRButton } from '@/components/br-button/br-button';
-import { BRDropdown, type BRDropdownOption } from '@/components/br-dropdown/br-dropdown';
 import type { TLibraryStructure } from '@/services/library.service';
 
-const STRUCTURE_OPTIONS: BRDropdownOption<TLibraryStructure>[] = [
+const STRUCTURE_OPTIONS: { value: TLibraryStructure; label: string }[] = [
     { value: 'folders', label: 'Folders' },
     { value: 'series', label: 'Series' },
 ];
@@ -62,6 +61,17 @@ function LibraryList({ isHidden, isLoading }: { isHidden: boolean; isLoading: bo
     }
     if (structure === 'series') return <SeriesList groups={groups} isHidden={isHidden} />;
     return groups.map((group) => <SideBarGroup key={group.uid} group={group} />);
+}
+
+function Fold({ folded, children }: { folded: boolean; children: ReactNode }) {
+    return (
+        <div
+            className={[styles.fold, folded ? styles.folded : ''].filter(Boolean).join(' ')}
+            inert={folded}
+        >
+            <div className={styles.foldInner}>{children}</div>
+        </div>
+    );
 }
 
 export function SideBar() {
@@ -145,26 +155,8 @@ export function SideBar() {
                     {isDesktop && <PinButton />}
                 </div>
 
-                <div
-                    className={[styles.fold, isCompact ? styles.folded : '']
-                        .filter(Boolean)
-                        .join(' ')}
-                    inert={isCompact}
-                >
-                    <div className={styles.foldInner}>
-                        <div className={styles.section}>
-                            <span id="library-group-by-label" className={styles.sectionTitle}>
-                                Group by
-                            </span>
-                            <BRDropdown
-                                className={styles.groupByDropdown}
-                                aria-labelledby="library-group-by-label"
-                                value={structure}
-                                onChange={setStructure}
-                                options={STRUCTURE_OPTIONS}
-                            />
-                        </div>
-
+                <div className={styles.nav}>
+                    <Fold folded={isCompact}>
                         <div className={styles.section}>
                             <span className={styles.sectionTitle}>User</span>
                             <Link to="/settings" className={styles.item} onClick={closeSidebar}>
@@ -212,27 +204,40 @@ export function SideBar() {
                                 <span>Keep reading</span>
                             </Link>
                         </div>
+                    </Fold>
+                </div>
 
+                <div className={styles.library}>
+                    <div className={styles.libraryHeader}>
+                        <span className={styles.sectionTitle}>Library</span>
+                        <div className={styles.structureSwitch} role="group" aria-label="Group by">
+                            {STRUCTURE_OPTIONS.map(({ value, label }) => (
+                                <button
+                                    key={value}
+                                    type="button"
+                                    className={styles.structureOption}
+                                    aria-pressed={value === structure}
+                                    onClick={() => setStructure(value)}
+                                >
+                                    {label}
+                                </button>
+                            ))}
+                        </div>
+                    </div>
+
+                    <Fold folded={isCompact}>
                         <SidebarSearch />
+                    </Fold>
 
-                        <RefreshLibraryButton />
-                    </div>
+                    <nav className={styles.list}>
+                        <LibraryList isHidden={isHidden} isLoading={isLoading} />
+                    </nav>
                 </div>
 
-                <nav className={styles.list}>
-                    <LibraryList isHidden={isHidden} isLoading={isLoading} />
-                </nav>
-
-                <div
-                    className={[styles.fold, isCompact ? styles.folded : '']
-                        .filter(Boolean)
-                        .join(' ')}
-                    inert={isCompact}
-                >
-                    <div className={styles.foldInner}>
-                        <Footer />
-                    </div>
-                </div>
+                <Fold folded={isCompact}>
+                    <RefreshLibraryButton />
+                    <Footer />
+                </Fold>
             </aside>
         </div>
     );
