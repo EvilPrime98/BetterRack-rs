@@ -8,8 +8,10 @@ use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::IntoResponse;
 use axum::response::sse::{Event, KeepAlive, Sse};
+use br_core::download::sanitize_filename;
 use br_core::downloads::{CancelOutcome, RetryOutcome, status_payload};
 use br_core::jobs::{Job, JobRequest};
+use br_core::library::COMIC_FILE_EXTENSIONS;
 use br_core::store::{js_number, leading_int};
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -128,6 +130,19 @@ fn resource_key(id: &str, uuid: &str) -> String {
     format!("{id}:{uuid}")
 }
 
+fn started(job: &Job, created: bool) -> axum::response::Response {
+    let status = if created {
+        StatusCode::CREATED
+    } else {
+        StatusCode::OK
+    };
+    (
+        status,
+        Json(json!({ "error": false, "jobId": job.id, "state": job.state.as_str() })),
+    )
+        .into_response()
+}
+
 struct StartParams {
     id: Option<i64>,
     resource_key: String,
@@ -168,21 +183,13 @@ async fn start_download(
         output_dir: p.output_dir,
         uuid: Some(p.uuid),
         strat: p.strat,
+        link: None,
     };
     let (job, created) = s
         .downloads
         .start(&p.resource_key, &p.title, request, link)
         .map_err(start_failed)?;
-    let status = if created {
-        StatusCode::CREATED
-    } else {
-        StatusCode::OK
-    };
-    Ok((
-        status,
-        Json(json!({ "error": false, "jobId": job.id, "state": job.state.as_str() })),
-    )
-        .into_response())
+    Ok(started(&job, created))
 }
 
 fn missing_params() -> axum::response::Response {
@@ -262,6 +269,46 @@ pub async fn download_by_body(
     .await
 }
 
+/// `POST /api/downloads/link {url, name}`: download a direct link into the download folder.
+pub async fn download_link(
+    State(s): State<AppState>,
+    body: Bytes,
+) -> Result<axum::response::Response, ApiError> {
+    let body = serde_json::from_slice::<Value>(&body).unwrap_or_default();
+    let (Some(link), Some(name)) = (truthy_str(&body["url"]), truthy_str(&body["name"])) else {
+        return Ok(ApiError::unprocessable("Missing url or name").into_response());
+    };
+    if !reqwest::Url::parse(&link).is_ok_and(|u| matches!(u.scheme(), "http" | "https")) {
+        return Err(ApiError::bad_request(
+            "Only http and https links can be downloaded.",
+        ));
+    }
+    let name = sanitize_filename(&name);
+    let extension = br_core::archive::extension(&name);
+    if name.starts_with('.') || !COMIC_FILE_EXTENSIONS.contains(&extension.as_str()) {
+        return Err(ApiError::bad_request("The file is not a comic archive."));
+    }
+    let prefs = s.prefs.clone();
+    let output_dir = tokio::task::spawn_blocking(move || prefs.get_app_settings())
+        .await
+        .map_err(|e| ApiError::Internal(e.to_string()))?
+        .map_err(start_failed)?
+        .download_dir;
+    if output_dir.trim().is_empty() {
+        return Err(ApiError::bad_request("Set a download folder in Settings."));
+    }
+    let request = JobRequest {
+        output_dir: Some(output_dir),
+        link: Some(link.clone()),
+        ..JobRequest::default()
+    };
+    let (job, created) = s
+        .downloads
+        .start(&format!("link:{link}"), &name, request, link)
+        .map_err(start_failed)?;
+    Ok(started(&job, created))
+}
+
 fn not_found() -> axum::response::Response {
     ApiError::Json(StatusCode::NOT_FOUND, "Job not found".into()).into_response()
 }
@@ -277,6 +324,13 @@ pub async fn retry_job(
             "Failed to retry comic download".into(),
         )
     };
+    let direct = s
+        .jobs
+        .get(&job_id)
+        .is_some_and(|j| j.request.link.is_some());
+    if !direct && !crate::middleware::store_configured(&s).await {
+        return Ok(crate::middleware::store_not_configured());
+    }
     Ok(match s.downloads.retry(&job_id).await.map_err(fail)? {
         RetryOutcome::NotFound => not_found(),
         RetryOutcome::NotFailed => ApiError::Json(

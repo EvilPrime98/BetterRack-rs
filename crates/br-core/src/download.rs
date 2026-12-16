@@ -3,7 +3,7 @@
 //! union the clients already parse (`type` plus camelCase fields, `receivedMB`/`totalMB` as text).
 
 use crate::fs::LibraryFs;
-use crate::pack::{PackAction, PackExtractor};
+use crate::pack::{PackAction, PackExtractor, dedupe_where};
 use crate::rotating_fetch::{ABORT_MESSAGE, FetchError, RotatingFetch, abortable_sleep};
 use futures_util::StreamExt;
 use reqwest::header::{CONTENT_DISPOSITION, CONTENT_LENGTH, CONTENT_TYPE, HeaderMap};
@@ -117,6 +117,8 @@ pub struct DownloadRequest {
     pub download_link: String,
     pub output_dir: PathBuf,
     pub no_retry: bool,
+    /// A link that must lead straight to the file, saved under `title` without replacing any file.
+    pub direct: bool,
     pub cancel: CancellationToken,
 }
 
@@ -249,6 +251,8 @@ enum Body {
 
 pub const CLOUDFLARE_MESSAGE: &str = "Cloudflare challenge detected. Open the comic in a browser or use a browser-side download path.";
 
+const WEB_PAGE_MESSAGE: &str = "The link returned a web page instead of a file.";
+
 fn is_cloudflare_challenge(text: &str) -> bool {
     let lower = text.to_lowercase();
     CLOUDFLARE_CHALLENGE_MARKERS
@@ -330,6 +334,9 @@ impl Downloader {
     }
 
     fn resolve_filename(&self, meta: &Meta, req: &DownloadRequest) -> String {
+        if req.direct {
+            return sanitize_filename(&req.title);
+        }
         let from_disposition = filename_from_disposition(
             meta.headers
                 .get(CONTENT_DISPOSITION)
@@ -559,6 +566,9 @@ impl Downloader {
                 Body::Stream(response)
             };
             if meta.status.is_success() {
+                if req.direct && is_html {
+                    return Err(DlError::Fatal(WEB_PAGE_MESSAGE.to_string()));
+                }
                 break (meta, body);
             }
             // A persistent non-2xx status must terminate, not loop forever.
@@ -578,7 +588,10 @@ impl Downloader {
         };
 
         let filename = self.resolve_filename(&meta, req);
-        let dest = output_dir.join(&filename);
+        let mut dest = output_dir.join(&filename);
+        if req.direct {
+            dest = dedupe_where(&dest, |p| p.exists() || in_flight(p).exists());
+        }
         let part = in_flight(&dest);
         let total: u64 = meta
             .headers

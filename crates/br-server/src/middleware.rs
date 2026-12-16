@@ -68,15 +68,9 @@ pub async fn api_key_auth(State(state): State<AppState>, req: Request, next: Nex
 
 pub use br_core::store::derive_store_origin;
 
-/// 409 unless the store API URL is configured; wired onto `/api/comics*`, `GET`/`POST
-/// /api/downloads` and `POST /api/downloads/:jobId/retry`.
-pub async fn require_store_api_url(
-    State(state): State<AppState>,
-    req: Request,
-    next: Next,
-) -> Response {
+pub async fn store_configured(state: &AppState) -> bool {
     let prefs = state.prefs.clone();
-    let configured = tokio::task::spawn_blocking(move || {
+    tokio::task::spawn_blocking(move || {
         prefs
             .get_app_settings()
             .map(|s| !derive_store_origin(&s.api_url).is_empty())
@@ -84,15 +78,28 @@ pub async fn require_store_api_url(
     .await
     .ok()
     .and_then(Result::ok)
-    .unwrap_or(false);
-    if configured {
+    .unwrap_or(false)
+}
+
+pub fn store_not_configured() -> Response {
+    crate::error::ApiError::Json(
+        StatusCode::CONFLICT,
+        "Store API URL is not configured. Set it in Settings.".into(),
+    )
+    .into_response()
+}
+
+/// 409 unless the store API URL is configured; wired onto `/api/comics*` and `GET`/`POST
+/// /api/downloads`.
+pub async fn require_store_api_url(
+    State(state): State<AppState>,
+    req: Request,
+    next: Next,
+) -> Response {
+    if store_configured(&state).await {
         next.run(req).await
     } else {
-        crate::error::ApiError::Json(
-            StatusCode::CONFLICT,
-            "Store API URL is not configured. Set it in Settings.".into(),
-        )
-        .into_response()
+        store_not_configured()
     }
 }
 
