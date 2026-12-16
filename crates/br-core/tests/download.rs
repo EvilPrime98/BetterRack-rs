@@ -54,6 +54,7 @@ fn request(url: &str, title: &str, dir: &Path) -> DownloadRequest {
         download_link: url.into(),
         output_dir: dir.to_path_buf(),
         no_retry: false,
+        direct: false,
         cancel: CancellationToken::new(),
     }
 }

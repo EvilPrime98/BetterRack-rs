@@ -61,6 +61,9 @@ pub struct JobRequest {
     pub uuid: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub strat: Option<String>,
+    /// Set for a download of a direct link rather than a store post (`comic_id` is then 0).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub link: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -152,11 +155,13 @@ impl JobStore {
                     output_dir TEXT,
                     uuid TEXT,
                     strat TEXT,
+                    link TEXT,
                     created_at INTEGER NOT NULL,
                     updated_at INTEGER NOT NULL
                 )",
             )?;
             add_column_if_missing(&c, "jobs", "kind TEXT NOT NULL DEFAULT 'download'");
+            add_column_if_missing(&c, "jobs", "link TEXT");
         }
         let store = Self {
             db,
@@ -175,7 +180,7 @@ impl JobStore {
         let rows: Vec<Job> = {
             let c = self.db.conn();
             let mut stmt = c.prepare(
-                "SELECT id, kind, resource_key, label, state, progress, comic_id, output_dir, uuid, strat, created_at, updated_at FROM jobs",
+                "SELECT id, kind, resource_key, label, state, progress, comic_id, output_dir, uuid, strat, created_at, updated_at, link FROM jobs",
             )?;
             stmt.query_map([], |r| {
                 Ok(Job {
@@ -193,6 +198,7 @@ impl JobStore {
                         output_dir: r.get(7)?,
                         uuid: r.get(8)?,
                         strat: r.get(9)?,
+                        link: r.get(12)?,
                     },
                     created_at: r.get(10)?,
                     updated_at: r.get(11)?,
@@ -216,13 +222,13 @@ impl JobStore {
     fn persist(&self, job: &Job) -> Result<()> {
         let progress = job.progress.as_ref().map(|p| p.to_string());
         self.db.conn().execute(
-            "INSERT INTO jobs (id, kind, resource_key, label, state, progress, comic_id, output_dir, uuid, strat, created_at, updated_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
+            "INSERT INTO jobs (id, kind, resource_key, label, state, progress, comic_id, output_dir, uuid, strat, created_at, updated_at, link)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
              ON CONFLICT(id) DO UPDATE SET state = excluded.state, progress = excluded.progress, updated_at = excluded.updated_at",
             params![
                 job.id, job.kind, job.resource_key, job.label, job.state.as_str(), progress,
                 job.request.comic_id, job.request.output_dir, job.request.uuid, job.request.strat,
-                job.created_at, job.updated_at
+                job.created_at, job.updated_at, job.request.link
             ],
         )?;
         Ok(())

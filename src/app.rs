@@ -969,9 +969,7 @@ impl Render for AppRoot {
     }
 }
 
-/// Extensions the "Open file…" picker offers and the Browser page downloads: the library's comic
-/// formats plus plain zip/rar/7z.
-pub const COMIC_FILE_EXTENSIONS: [&str; 7] = ["cbz", "cbr", "cb7", "cbt", "zip", "rar", "7z"];
+pub use br_core::library::COMIC_FILE_EXTENSIONS;
 
 /// The first command-line argument (also what the OS "Open with" action passes) is a comic file
 /// to read in place.

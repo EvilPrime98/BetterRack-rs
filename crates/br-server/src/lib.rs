@@ -181,15 +181,10 @@ fn core_routes(state: &AppState) -> Router<AppState> {
                     middleware::require_store_api_url,
                 )),
         )
+        .route("/api/downloads/link", post(store::download_link))
         .route("/api/downloads/jobs", get(store::list_jobs))
         .route("/api/downloads/resource/{id}", get(store::job_by_resource))
-        .route(
-            "/api/downloads/{job_id}/retry",
-            post(store::retry_job).route_layer(from_fn_with_state(
-                state.clone(),
-                middleware::require_store_api_url,
-            )),
-        )
+        .route("/api/downloads/{job_id}/retry", post(store::retry_job))
         .route(
             "/api/downloads/{job_id}",
             get(store::job_status).delete(store::cancel_job),

@@ -28,6 +28,9 @@ use std::path::Path;
 use std::sync::{Arc, Condvar, Mutex, RwLock};
 
 pub const COMIC_EXTENSIONS: [&str; 4] = ["cbz", "cbr", "cb7", "cbt"];
+/// Extensions the "Open file…" picker offers and downloads of a direct link accept: the library's
+/// comic formats plus plain zip/rar/7z.
+pub const COMIC_FILE_EXTENSIONS: [&str; 7] = ["cbz", "cbr", "cb7", "cbt", "zip", "rar", "7z"];
 pub const IDENTIFY_CONCURRENCY: usize = 4;
 pub const IDENTIFY_BATCH_SIZE: usize = IDENTIFY_CONCURRENCY;
 /// The entries per page when a `GET /api/library` request has no limit value.

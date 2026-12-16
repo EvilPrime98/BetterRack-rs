@@ -593,13 +593,58 @@ impl BrowserPage {
             self.url.clone()
         };
         let client = self.client.clone();
+        let Some(backend) = client.backend().cloned() else {
+            return self.download_on_server(pending, name, fallback_link, cx);
+        };
         cx.spawn(async move |this, cx| {
-            let found = destination(client, &name).await;
+            let found = destination(client, &backend, &name).await;
             this.update(cx, |this, cx| match found {
-                Ok((dir, backend)) => this.save(pending, &name, dir, backend, cx),
+                Ok(dir) => this.save(pending, &name, dir, backend, cx),
                 Err(why) => refuse(pending, format!("Not downloaded: {why}"), fallback_link, cx),
             })
             .ok();
+        })
+        .detach();
+    }
+
+    fn download_on_server(
+        &mut self,
+        pending: PendingDownload,
+        name: String,
+        fallback_link: String,
+        cx: &mut Context<Self>,
+    ) {
+        let link = pending.url().to_string();
+        let refused = if !is_comic_archive(&name) {
+            Some(format!("\"{name}\" is not a comic archive."))
+        } else if !address::is_web_url(&link) {
+            Some("this page builds the file itself, so the server cannot fetch it.".into())
+        } else {
+            None
+        };
+        if let Some(why) = refused {
+            return refuse(pending, format!("Not downloaded: {why}"), fallback_link, cx);
+        }
+        // The server fetches the link itself; nothing is saved on this machine.
+        drop(pending);
+        let client = self.client.clone();
+        cx.spawn(async move |_, cx| {
+            let file = name.clone();
+            let started =
+                runtime::run(async move { client.download_link(&link, &file).await }).await;
+            cx.update(|cx| match started {
+                Ok(()) => toast::success(
+                    cx,
+                    format!("The server is downloading {name}. See Downloads for progress."),
+                ),
+                Err(ApiError::Server {
+                    status: 404 | 405, ..
+                }) => toast::error(
+                    cx,
+                    "Not downloaded: the server is too old for this. Update it.",
+                ),
+                Err(e) => toast::error(cx, format!("Not downloaded: {e}")),
+            });
         })
         .detach();
     }
@@ -943,22 +988,11 @@ fn with_cbz_extension(path: PathBuf) -> PathBuf {
     br_core::pack::dedupe(Path::new(&name))
 }
 
-async fn destination(
-    client: ApiClient,
-    name: &str,
-) -> Result<(PathBuf, br_server::state::AppState), String> {
+async fn destination(client: ApiClient, backend: &AppState, name: &str) -> Result<PathBuf, String> {
     if !is_comic_archive(name) {
         return Err(format!("\"{name}\" is not a comic archive."));
     }
-    let Some(backend) = client.backend().cloned() else {
-        return Err(
-            "downloads from this page are not available with a remote server. Use the system \
-             browser."
-                .into(),
-        );
-    };
-    let dir = download_dir(client, &backend).await?;
-    Ok((dir, backend))
+    download_dir(client, backend).await
 }
 
 async fn download_dir(client: ApiClient, backend: &AppState) -> Result<PathBuf, String> {

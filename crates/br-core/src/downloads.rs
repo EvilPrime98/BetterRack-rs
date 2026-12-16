@@ -167,13 +167,17 @@ impl DownloadService {
         if job.state != JobState::Error {
             return Ok(RetryOutcome::NotFailed);
         }
-        let link = self
-            .resolve_link(
-                job.request.comic_id,
-                job.request.strat.as_deref(),
-                job.request.uuid.as_deref(),
-            )
-            .await?;
+        let link = match &job.request.link {
+            Some(link) => Some(link.clone()),
+            None => {
+                self.resolve_link(
+                    job.request.comic_id,
+                    job.request.strat.as_deref(),
+                    job.request.uuid.as_deref(),
+                )
+                .await?
+            }
+        };
         let Some(link) = link else {
             return Ok(RetryOutcome::NoLink);
         };
@@ -257,7 +261,11 @@ impl DownloadService {
                     page_url: None,
                 } = &event
                     && message == CLOUDFLARE_MESSAGE
-                    && let Some(comic_id) = svc.jobs.get(&job_id).map(|j| j.request.comic_id)
+                    && let Some(comic_id) = svc
+                        .jobs
+                        .get(&job_id)
+                        .filter(|j| j.request.link.is_none())
+                        .map(|j| j.request.comic_id)
                 {
                     let (svc, job_id, message) = (svc.clone(), job_id.clone(), message.clone());
                     tokio::spawn(async move {
@@ -285,16 +293,20 @@ impl DownloadService {
             })
         };
 
+        let (comic_id, direct) = match self.jobs.get(&job_id) {
+            Some(j) if j.request.link.is_none() => (Some(j.request.comic_id), false),
+            _ => (None, true),
+        };
         let request = DownloadRequest {
             title,
             download_link: link,
             output_dir,
             no_retry: false,
+            direct,
             cancel: cancel.clone(),
         };
         let task_id = job_id.clone();
         let downloader = self.downloader.clone();
-        let comic_id = self.jobs.get(&job_id).map(|j| j.request.comic_id);
         let handle =
             tokio::spawn(async move { downloader.download_comic(request, on_progress).await });
         tokio::spawn(async move {
