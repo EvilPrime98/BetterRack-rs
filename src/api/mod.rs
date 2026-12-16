@@ -687,6 +687,12 @@ impl ApiClient {
             .map(str::to_owned))
     }
 
+    pub async fn download_link(&self, url: &str, name: &str) -> ApiResult<()> {
+        let body = json!({ "url": url, "name": name });
+        self.done(self.post_json(&["api", "downloads", "link"], body))
+            .await
+    }
+
     pub async fn download_jobs(&self) -> ApiResult<Vec<JobStatus>> {
         #[derive(serde::Deserialize)]
         struct R {
