@@ -1,14 +1,16 @@
 //! `FolderCard` (basic variant).
 
+use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, Context, EventEmitter, InteractiveElement, IntoElement, ParentElement,
+    AnyElement, Context, EventEmitter, InteractiveElement, IntoElement, MouseButton, ParentElement,
     SharedString, StatefulInteractiveElement, Styled, div, px, rgb, rgba,
 };
 
 use crate::model::{ComicsType, LibraryEntry};
 use crate::route::{Navigate, Route};
 use crate::state::Stores;
-use crate::ui::components::comic_card::{COVER_MAX_CARD_W, COVER_RATIO};
+use crate::ui::components::comic_card::{COVER_MAX_CARD_W, COVER_RATIO, swallow_mouse_down};
+use crate::ui::components::drag_move::{draggable, drop_target};
 use crate::ui::confirm::{self, ConfirmOptions};
 use crate::ui::icons::{Icon, icon};
 use crate::ui::text::capitalize_words;
@@ -19,6 +21,7 @@ pub fn folder_card<V: EventEmitter<Navigate> + 'static>(
     kind: ComicsType,
     stores: &Stores,
     col_w: f32,
+    drag_move: bool,
     cx: &mut Context<V>,
 ) -> AnyElement {
     let uid = item.uid.clone();
@@ -69,6 +72,8 @@ pub fn folder_card<V: EventEmitter<Navigate> + 'static>(
                 .border_color(rgba(0xe85d5d73))
                 .text_color(rgb(0xe85d5d))
         })
+        // Keeps a press on the button from starting a card drag.
+        .on_mouse_down(MouseButton::Left, swallow_mouse_down)
         .on_click(move |_, _, cx| {
             cx.stop_propagation();
             delete(cx)
@@ -133,7 +138,10 @@ pub fn folder_card<V: EventEmitter<Navigate> + 'static>(
                             ),
                     )
                     .child(delete_button)
-                    .child(icon(Icon::ChevronDown, px(14.0)).text_color(rgb(0x666666))),
+                    .child(icon(Icon::ChevronDown, px(14.0)).text_color(rgb(0x666666)))
+                    .when(drag_move, |card| {
+                        drop_target(draggable(card, item, None), &uid, stores)
+                    }),
             )
             .into_any_element();
     }
@@ -152,7 +160,10 @@ pub fn folder_card<V: EventEmitter<Navigate> + 'static>(
                 .flex_col()
                 .items_center()
                 .w(px(card_w))
-                .p(px(10.0))
+                .p(px(9.0))
+                .border_1()
+                .border_color(rgba(0x00000000))
+                .rounded(px(10.0))
                 .cursor_pointer()
                 .on_click(open)
                 .child(
@@ -187,7 +198,10 @@ pub fn folder_card<V: EventEmitter<Navigate> + 'static>(
                                 .group_hover(group, |s| s.opacity(1.0))
                                 .child(delete_button),
                         ),
-                ),
+                )
+                .when(drag_move, |card| {
+                    drop_target(draggable(card, item, None), &uid, stores)
+                }),
         )
         .into_any_element()
 }

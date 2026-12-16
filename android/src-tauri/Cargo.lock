@@ -325,6 +325,7 @@ dependencies = [
  "sha1 0.10.7",
  "tokio",
  "tokio-util",
+ "tower",
  "tower-http",
  "tracing",
  "tracing-subscriber",

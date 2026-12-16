@@ -404,6 +404,7 @@ impl Render for ListPage {
                     &self.stores,
                     &self.scroll,
                     avail,
+                    false,
                     cx,
                 )
             }

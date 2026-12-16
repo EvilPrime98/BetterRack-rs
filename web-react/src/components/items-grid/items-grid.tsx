@@ -13,11 +13,13 @@ export function ItemsGrid({
     filters,
     bookmarks,
     sort = 'Alphabetically',
+    dragMove = false,
 }: {
     items: ILibraryResponseItem[];
     filters?: IComicFilters;
     bookmarks?: IStoreBookmark[];
     sort?: TFilterOptions;
+    dragMove?: boolean;
 }) {
     const cells = useMemo(
         () => mergeBookmarks(items, bookmarks ?? [], sort),
@@ -48,9 +50,9 @@ export function ItemsGrid({
                     return <BookmarkCard key={key} bookmark={cell.bookmark} />;
                 const item = cell.item;
                 return item.did ? (
-                    <FolderCard key={key} title={item.name} uid={item.uid} />
+                    <FolderCard key={key} title={item.name} uid={item.uid} dragMove={dragMove} />
                 ) : (
-                    <ComicCard key={key} item={item} filters={filters} />
+                    <ComicCard key={key} item={item} filters={filters} dragMove={dragMove} />
                 );
             })}
             {hasMore && (

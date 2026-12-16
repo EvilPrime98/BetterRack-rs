@@ -45,6 +45,7 @@ fn downloaded_comic<V: gpui::EventEmitter<Navigate> + 'static>(
         .unwrap_or_default();
     let fresh = stores.thumbs.read(cx).is_fresh(&item.uid);
     let env = CardEnv {
+        drag_move: false,
         stores: stores.clone(),
         kind: ComicsType::Cover,
     };

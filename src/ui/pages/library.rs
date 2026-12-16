@@ -299,6 +299,10 @@ impl Render for LibraryPage {
                     )),
             );
 
+        // Series view's root folders are virtual groups, which the server cannot move into.
+        let drag_move =
+            self.stores.library.read(cx).structure == crate::model::LibraryStructure::Folders;
+
         let body = if visible.is_empty() && bookmarks.is_empty() {
             let msg = if loading && base.is_empty() {
                 "Loading library…"
@@ -318,6 +322,7 @@ impl Render for LibraryPage {
                     &self.stores,
                     &self.scroll,
                     avail,
+                    drag_move,
                     cx,
                 ))
                 .with_animation(
