@@ -2,6 +2,7 @@ pub mod bookmark_card;
 pub mod button;
 pub mod checkbox;
 pub mod comic_card;
+pub mod drag_move;
 pub mod dropdown;
 pub mod folder_card;
 pub mod items_grid;

@@ -5,6 +5,7 @@
 use std::rc::Rc;
 use std::time::Duration;
 
+use gpui::prelude::FluentBuilder as _;
 use gpui::{
     Animation, AnimationExt as _, AnyElement, App, Context, EventEmitter, InteractiveElement,
     IntoElement, MouseButton, ObjectFit, ParentElement, SharedString, StatefulInteractiveElement,
@@ -17,6 +18,7 @@ use crate::route::{Navigate, Route};
 use crate::state::Stores;
 use crate::state::identify::CardInfo;
 use crate::state::thumbnails::Thumb;
+use crate::ui::components::drag_move::draggable;
 use crate::ui::confirm::{self, ConfirmOptions};
 use crate::ui::icons::{Icon, icon};
 use crate::ui::motion;
@@ -689,6 +691,7 @@ pub(crate) fn menu_shell(
 pub struct CardEnv {
     pub stores: Stores,
     pub kind: ComicsType,
+    pub drag_move: bool,
 }
 
 /// One comic card of `col_w` px wide cell.
@@ -707,6 +710,7 @@ pub fn comic_card<V: EventEmitter<Navigate> + 'static>(
     let detail = env.kind == ComicsType::Detail;
     let read_per = if cache.read { 100.0 } else { cache.read_per };
     let is_read = cache.read;
+    let ghost = thumb.clone();
     let open = {
         let uid = uid.clone();
         cx.listener(move |_, _, _, cx| cx.emit(Navigate(Route::Reader { uid: uid.clone() })))
@@ -923,6 +927,7 @@ pub fn comic_card<V: EventEmitter<Navigate> + 'static>(
                             .children(actions),
                     ),
             )
+            .when(env.drag_move, |card| draggable(card, item, ghost))
             .into_any_element();
     }
 
@@ -977,7 +982,8 @@ pub fn comic_card<V: EventEmitter<Navigate> + 'static>(
                         .children(menu_open.then(|| cover_menu(item, &env.stores))),
                 )
                 .child(read_bar(read_per))
-                .child(div().w_full().min_w_0().mt(px(2.0)).child(title_el)),
+                .child(div().w_full().min_w_0().mt(px(2.0)).child(title_el))
+                .when(env.drag_move, |card| draggable(card, item, ghost)),
         )
         .into_any_element()
 }

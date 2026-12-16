@@ -148,6 +148,7 @@ pub fn items_grid<V: EventEmitter<Navigate> + 'static>(
     stores: &Stores,
     scroll: &GridScroll,
     avail: f32,
+    drag_move: bool,
     cx: &mut Context<V>,
 ) -> AnyElement {
     let (cols, col_w, gap_x, gap_y) = geometry(kind, avail);
@@ -207,6 +208,7 @@ pub fn items_grid<V: EventEmitter<Navigate> + 'static>(
             let env = CardEnv {
                 stores: stores.clone(),
                 kind,
+                drag_move,
             };
             let first = row * cols;
             let last = (first + cols).min(total);
@@ -228,7 +230,7 @@ pub fn items_grid<V: EventEmitter<Navigate> + 'static>(
                 };
                 let item = &items[ix];
                 if item.did {
-                    return folder_card(item, kind, &stores, col_w, cx);
+                    return folder_card(item, kind, &stores, col_w, drag_move, cx);
                 }
                 stores.thumbs.update(cx, |t, cx| t.ensure(&item.uid, cx));
                 stores.identify.update(cx, |s, cx| s.ensure(item, cx));
