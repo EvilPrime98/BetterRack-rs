@@ -1,7 +1,7 @@
 //! `preferences.sqlite`: `app_settings` (key/value text) and `library_item_prefs`.
 
 use crate::Result;
-use crate::db::Db;
+use crate::db::{Db, rekey_uids};
 use rusqlite::{OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -207,6 +207,10 @@ impl Preferences {
             .query_map([], row_to_pref)?
             .collect::<std::result::Result<Vec<_>, _>>()?;
         Ok(rows)
+    }
+
+    pub fn rekey_library_prefs(&self, pairs: &[(String, String)]) -> Result<()> {
+        rekey_uids(&self.db.conn(), "library_item_prefs", pairs)
     }
 
     pub fn upsert_library_pref(
