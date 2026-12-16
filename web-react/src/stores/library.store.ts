@@ -20,6 +20,7 @@ import type {
     TIdentifyProgress,
 } from '../library.types';
 import { toast } from '../services/toast.service';
+import { useComicCacheStore } from './comicCache.store';
 import { useConfirmModalStore } from './confirmModal.store';
 
 // React Query's hooks only work inside components, so rather than force a useQuery call
@@ -76,6 +77,18 @@ interface ILibraryStore {
     identificationChanged: () => Promise<void>;
     getLibraryItems: (args: { onlyDir: boolean; uid?: string }) => ILibraryResponseItem[];
     findUidByPath: (absPath: string) => string | undefined;
+}
+
+// For requests that change uids. Pending progress is saved under the old uids first, so the server
+// carries it over, and comic data is reloaded afterwards, even after a failure, which can leave
+// some items moved.
+async function keepingComicData<T>(request: () => Promise<T>): Promise<T> {
+    await useComicCacheStore.getState().flushPending();
+    try {
+        return await request();
+    } finally {
+        await useComicCacheStore.getState().init().catch(console.error);
+    }
 }
 
 export const useLibraryStore = create<ILibraryStore>((set, get) => ({
@@ -243,7 +256,7 @@ export const useLibraryStore = create<ILibraryStore>((set, get) => ({
 
     moveFile: async (fileUid, targetFolderUid) => {
         try {
-            const data = await requestMoveFile(fileUid, targetFolderUid);
+            const data = await keepingComicData(() => requestMoveFile(fileUid, targetFolderUid));
             invalidateLibraryCache();
             await get().fetchLibrary();
             toast.success(data.message || 'File moved');
@@ -254,7 +267,7 @@ export const useLibraryStore = create<ILibraryStore>((set, get) => ({
 
     flattenFolder: async (folderUid) => {
         try {
-            const data = await requestFlattenFolder(folderUid);
+            const data = await keepingComicData(() => requestFlattenFolder(folderUid));
             invalidateLibraryCache();
             await get().fetchLibrary();
             toast.success(data.message || 'Folder flattened');
