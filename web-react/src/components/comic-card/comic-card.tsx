@@ -18,17 +18,20 @@ import { IdentifyButton } from './identify-button';
 import { ComicCardActions } from './actions';
 import { CrButton } from '@/components/cr-button/cr-button';
 import { COMIC_FILTERS, type IComicFilters } from '@/library.types';
+import { dragSourceProps } from '@/lib/drag-move';
 
 export const ComicCard = memo(function ComicCard({
     item,
     filters,
     forceCover = false,
     coverOverlay,
+    dragMove = false,
 }: {
     filters?: IComicFilters;
     item: ILibraryResponseItem;
     forceCover?: boolean;
     coverOverlay?: ReactNode;
+    dragMove?: boolean;
 }) {
     const navigate = useNavigate();
     const { comic, metaSource, isLoadingInfo, articleRef } = useComicIdentification(item, filters);
@@ -61,6 +64,7 @@ export const ComicCard = memo(function ComicCard({
 
     return (
         <article
+            {...dragSourceProps(item.uid, dragMove)}
             ref={articleRef}
             className={articleClassName}
             style={{ display: isVisible ? undefined : 'none' }}

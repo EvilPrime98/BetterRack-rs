@@ -367,3 +367,8 @@
         }
     }
 }
+
+.folderCard[data-drag-over] {
+    background: rgba(52, 195, 209, 0.18);
+    border-color: #34c3d1;
+}

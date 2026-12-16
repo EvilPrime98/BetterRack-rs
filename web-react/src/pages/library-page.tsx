@@ -108,6 +108,8 @@ export function LibraryPage() {
                             items={items}
                             bookmarks={bookmarks}
                             sort={sort}
+                            // Series view's root folders are virtual, so nothing can move into them.
+                            dragMove={structure === 'folders'}
                         />
                     </section>
                 )}
