@@ -5,6 +5,7 @@
 use std::collections::HashMap;
 use std::time::Duration;
 
+use futures_util::future::{FutureExt as _, Shared, join_all};
 use gpui::{AppContext as _, Context, Task};
 
 use crate::api::ApiClient;
@@ -28,6 +29,9 @@ pub struct ComicCacheStore {
     pub ready: bool,
     /// uid → the timer task that will send it. Replacing a task drops (cancels) the old timer.
     pending: HashMap<String, Task<()>>,
+    /// uid → the last PATCH sent for it. Each waits for the one before, so an older save can't
+    /// land last.
+    sending: HashMap<String, Shared<Task<()>>>,
 }
 
 impl ComicCacheStore {
@@ -81,23 +85,35 @@ impl ComicCacheStore {
         let key = uid.clone();
         let task = cx.spawn(async move |this, cx| {
             cx.background_executor().timer(DEBOUNCE).await;
-            let send = this
-                .update(cx, |s, _| {
-                    s.pending.remove(&uid);
-                    s.client.clone().zip(s.cache.get(&uid).cloned())
-                })
-                .ok()
-                .flatten();
-            if let Some((client, data)) = send {
-                let id = uid.clone();
-                if let Err(e) =
-                    runtime::run(async move { client.patch_comic_data(&id, &data).await }).await
-                {
-                    tracing::warn!("saving progress for {uid} failed: {e}");
-                }
-            }
+            this.update(cx, |s, cx| {
+                s.pending.remove(&uid);
+                s.send(uid, cx);
+            })
+            .ok();
         });
         self.pending.insert(key, task);
+    }
+
+    /// PATCH the current entry. The request lives in `sending`, so restarting the debounce timer
+    /// doesn't cancel it.
+    fn send(&mut self, uid: String, cx: &mut Context<Self>) {
+        let Some((client, data)) = self.client.clone().zip(self.cache.get(&uid).cloned()) else {
+            return;
+        };
+        let previous = self.sending.get(&uid).cloned();
+        let id = uid.clone();
+        let task = cx.background_spawn(async move {
+            if let Some(previous) = previous {
+                previous.await;
+            }
+            let target = id.clone();
+            if let Err(e) =
+                runtime::run(async move { client.patch_comic_data(&target, &data).await }).await
+            {
+                tracing::warn!("saving progress for {id} failed: {e}");
+            }
+        });
+        self.sending.insert(uid, task.shared());
     }
 
     pub fn set_rating(&mut self, uid: &str, rating: f32, cx: &mut Context<Self>) {
@@ -124,26 +140,12 @@ impl ComicCacheStore {
         }
     }
 
-    /// Send everything still waiting on a debounce timer. The returned task completes when the
-    /// last PATCH has been answered.
+    /// Send everything still waiting on a debounce timer. The returned task completes when every
+    /// PATCH, including those already on their way, has been answered.
     pub fn flush_pending(&mut self, cx: &mut Context<Self>) -> Task<()> {
-        let client = self.client.clone();
-        let batch: Vec<(String, ComicCache)> = self
-            .pending
-            .drain()
-            .filter_map(|(uid, _timer)| self.cache.get(&uid).cloned().map(|c| (uid, c)))
-            .collect();
-        cx.background_spawn(async move {
-            let Some(client) = client else { return };
-            for (uid, data) in batch {
-                let c = client.clone();
-                let id = uid.clone();
-                if let Err(e) =
-                    runtime::run(async move { c.patch_comic_data(&id, &data).await }).await
-                {
-                    tracing::warn!("flushing progress for {uid} failed: {e}");
-                }
-            }
-        })
+        for uid in std::mem::take(&mut self.pending).into_keys() {
+            self.send(uid, cx);
+        }
+        cx.background_spawn(join_all(self.sending.values().cloned()).map(drop))
     }
 }

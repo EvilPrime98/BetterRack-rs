@@ -6,6 +6,14 @@ const PERSIST_DEBOUNCE_MS = 400;
 const persistTimers = new Map<string, ReturnType<typeof setTimeout>>();
 let initPromise: Promise<void> | null = null;
 
+// uid → the last save sent for it. Each waits for the one before, so an older save can't land last.
+const inFlight = new Map<string, Promise<unknown>>();
+
+function persist(uid: string, data: IComicLSCache): void {
+    const previous = inFlight.get(uid) ?? Promise.resolve();
+    inFlight.set(uid, previous.then(() => updateComicData(uid, data)).catch(console.error));
+}
+
 interface IComicCacheStore {
     cache: Record<string, IComicLSCache>;
     init: () => Promise<void>;
@@ -42,18 +50,18 @@ export const useComicCacheStore = create<IComicCacheStore>((set, get, api) => ({
             uid,
             setTimeout(() => {
                 persistTimers.delete(uid);
-                updateComicData(uid, currCache[uid]).catch(console.error);
+                persist(uid, currCache[uid]);
             }, PERSIST_DEBOUNCE_MS),
         );
     },
 
     flushPending: async () => {
-        const pendingUids = [...persistTimers.keys()];
-        for (const timer of persistTimers.values()) clearTimeout(timer);
+        for (const [uid, timer] of persistTimers) {
+            clearTimeout(timer);
+            persist(uid, get().cache[uid]);
+        }
         persistTimers.clear();
-        await Promise.all(
-            pendingUids.map((uid) => updateComicData(uid, get().cache[uid]).catch(console.error)),
-        );
+        await Promise.all(inFlight.values());
     },
 
     subscribeById: (uid, fn) => {
