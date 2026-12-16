@@ -1074,8 +1074,24 @@ impl Library {
                 "An entry named \"{name}\" already exists in the target location."
             )));
         }
+        // Every item that changes uid, listed while it is still at the old path.
+        let mut moved = vec![file.path.clone()];
+        if file.did {
+            let mut inside = Vec::new();
+            walk(fs.as_ref(), &file.path, &mut inside);
+            moved.extend(inside.iter().map(|w| resolve_in(&w.path, &self.cwd)));
+        }
+        let pairs: Vec<_> = moved
+            .iter()
+            .map(|old| {
+                let new = format!("{new_path}{}", &old[file.path.len()..]);
+                (uid_from_path(old), uid_from_path(&new))
+            })
+            .collect();
         fs.rename(&file.path, &new_path)?;
-        self.rescan()
+        let rekeyed = self.rekey(&pairs);
+        self.rescan()?;
+        rekeyed
     }
 
     pub fn flatten_folder(&self, folder_uid: Option<&str>) -> Result<()> {
@@ -1110,12 +1126,24 @@ impl Library {
             }
             let dest =
                 crate::pack::dedupe_where(&base.join(&w.name), |p| fs.exists(&p.to_string_lossy()));
-            fs.rename(&w.path, &dest.to_string_lossy())?;
+            let dest = dest.to_string_lossy();
+            fs.rename(&w.path, &dest)?;
+            // Per file, so that a later failed rename leaves the ones already moved re-keyed.
+            self.rekey(&[(
+                uid_from_path(&resolve_in(&w.path, &self.cwd)),
+                uid_from_path(&resolve_in(&dest, &self.cwd)),
+            )])?;
         }
         for w in found.iter().filter(|w| w.is_dir) {
             let _ = fs.remove_empty_dir(&w.path);
         }
         self.rescan()
+    }
+
+    /// Stored data is keyed by the path-derived uid, so it has to follow a move.
+    fn rekey(&self, pairs: &[(String, String)]) -> Result<()> {
+        self.comic_data.rekey(pairs)?;
+        self.prefs.rekey_library_prefs(pairs)
     }
 
     pub fn delete_folder(&self, uid: &str) -> Result<()> {

@@ -6,7 +6,7 @@
 //! bumped only when `currentPage` or `readPer` changes.
 
 use crate::Result;
-use crate::db::{Db, add_column_if_missing};
+use crate::db::{Db, add_column_if_missing, rekey_uids};
 use rusqlite::types::Value as Sql;
 use rusqlite::{OptionalExtension, params};
 use serde_json::{Map, Number, Value};
@@ -149,6 +149,10 @@ impl ComicDataStore {
             params![uid, identified.map(i64::from)],
         )?;
         Ok(())
+    }
+
+    pub fn rekey(&self, pairs: &[(String, String)]) -> Result<()> {
+        rekey_uids(&self.db.conn(), "comic_data", pairs)
     }
 
     pub fn forget_not_found(&self) -> Result<()> {

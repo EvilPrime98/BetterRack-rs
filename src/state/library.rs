@@ -12,6 +12,7 @@ use crate::model::{
     LibraryEntry, LibraryGroup, LibraryStructure,
 };
 use crate::runtime;
+use crate::state::Stores;
 use crate::ui::confirm::{self, ConfirmOptions};
 use crate::ui::toast;
 
@@ -195,7 +196,7 @@ impl LibraryStore {
         F: FnOnce(ApiClient) -> Fut + Send + 'static,
         Fut: std::future::Future<Output = crate::api::ApiResult<()>> + Send + 'static,
     {
-        self.mutate_then(failure, success, cx, call, |_, _| {});
+        self.mutate_then(failure, success, cx, call, |_, _, _| {});
     }
 
     fn mutate_then<F, Fut>(
@@ -204,7 +205,7 @@ impl LibraryStore {
         success: &'static str,
         cx: &mut Context<Self>,
         call: F,
-        after: impl FnOnce(&mut Self, &mut Context<Self>) + 'static,
+        after: impl FnOnce(&mut Self, bool, &mut Context<Self>) + 'static,
     ) where
         F: FnOnce(ApiClient) -> Fut + Send + 'static,
         Fut: std::future::Future<Output = crate::api::ApiResult<()>> + Send + 'static,
@@ -212,14 +213,17 @@ impl LibraryStore {
         let Some(client) = self.client.clone() else {
             return;
         };
-        cx.spawn(
-            async move |this, cx| match runtime::run(call(client)).await {
+        cx.spawn(async move |this, cx| {
+            let result = runtime::run(call(client)).await;
+            this.update(cx, |s, cx| {
+                if result.is_ok() {
+                    s.invalidate();
+                }
+                after(s, result.is_ok(), cx);
+            })
+            .ok();
+            match result {
                 Ok(()) => {
-                    this.update(cx, |s, cx| {
-                        s.invalidate();
-                        after(s, cx);
-                    })
-                    .ok();
                     let refetched = Self::load(&this, cx).await;
                     cx.update(|cx| match refetched {
                         Ok(()) => toast::success(cx, success),
@@ -234,9 +238,36 @@ impl LibraryStore {
                     };
                     cx.update(|cx| toast::error(cx, msg));
                 }
-            },
-        )
+            }
+        })
         .detach();
+    }
+
+    /// A mutation that changes uids. Pending progress is saved under the old uids first, so the
+    /// server carries it over, and comic data is reloaded afterwards, even after a failure,
+    /// which can leave some items moved.
+    fn mutate_moving<F, Fut>(
+        &mut self,
+        failure: &'static str,
+        success: &'static str,
+        cx: &mut Context<Self>,
+        call: F,
+    ) where
+        F: FnOnce(ApiClient) -> Fut + Send + 'static,
+        Fut: std::future::Future<Output = crate::api::ApiResult<()>> + Send + 'static,
+    {
+        let comics = cx.global::<Stores>().comics.clone();
+        let flush = comics.update(cx, |s, cx| s.flush_pending(cx));
+        self.mutate_then(
+            failure,
+            success,
+            cx,
+            |c| async move {
+                flush.await;
+                call(c).await
+            },
+            move |_, _, cx| comics.update(cx, |s, cx| s.init(cx).detach()),
+        );
     }
 
     pub fn delete_file(&mut self, uid: String, cx: &mut Context<Self>) {
@@ -246,9 +277,11 @@ impl LibraryStore {
             "File deleted",
             cx,
             move |c| async move { c.delete_file(&uid).await },
-            move |s, _| {
-                s.delete_count += 1;
-                s.last_deleted = Some((s.delete_count, broadcast));
+            move |s, ok, _| {
+                if ok {
+                    s.delete_count += 1;
+                    s.last_deleted = Some((s.delete_count, broadcast));
+                }
             },
         );
     }
@@ -260,9 +293,11 @@ impl LibraryStore {
             "Folder deleted",
             cx,
             move |c| async move { c.delete_folder(&uid).await },
-            move |s, _| {
-                s.delete_count += 1;
-                s.last_deleted = Some((s.delete_count, broadcast));
+            move |s, ok, _| {
+                if ok {
+                    s.delete_count += 1;
+                    s.last_deleted = Some((s.delete_count, broadcast));
+                }
             },
         );
     }
@@ -277,7 +312,7 @@ impl LibraryStore {
     }
 
     pub fn move_file(&mut self, uid: String, target: Option<String>, cx: &mut Context<Self>) {
-        self.mutate(
+        self.mutate_moving(
             "Failed to move file.",
             "File moved",
             cx,
@@ -286,7 +321,7 @@ impl LibraryStore {
     }
 
     pub fn flatten_folder(&mut self, uid: Option<String>, cx: &mut Context<Self>) {
-        self.mutate(
+        self.mutate_moving(
             "Failed to flatten folder.",
             "Folder flattened",
             cx,
@@ -320,8 +355,11 @@ impl LibraryStore {
             cx,
             move |c| async move { c.unidentify_file(&uid).await },
             // `lastUnidentified`: the originating card drops its metadata without a reload.
-            move |_, cx| {
-                if let Some(stores) = cx.try_global::<crate::state::Stores>().cloned() {
+            move |_, ok, cx| {
+                if !ok {
+                    return;
+                }
+                if let Some(stores) = cx.try_global::<Stores>().cloned() {
                     stores
                         .identify
                         .update(cx, |s, cx| s.set_identified(&broadcast, None, None, cx));
@@ -336,7 +374,11 @@ impl LibraryStore {
             "Library flagged for re-identification",
             cx,
             |c| async move { c.identify_reset_all().await },
-            |_, cx| clear_identify_states(cx),
+            |_, ok, cx| {
+                if ok {
+                    clear_identify_states(cx);
+                }
+            },
         );
     }
 
