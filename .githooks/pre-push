@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+# Deletes and tags are skipped. Bypass once with: git push --no-verify
+while read -r _ local_sha remote_ref _; do
+  case "$local_sha" in *[!0]*) ;; *) continue ;; esac
+  case "$remote_ref" in
+    refs/heads/master | refs/heads/main | refs/heads/staging)
+      exec bash "$(dirname "$0")/ci-local.sh" </dev/null
+      ;;
+  esac
+done
+exit 0
