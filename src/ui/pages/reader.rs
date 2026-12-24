@@ -1,19 +1,22 @@
-//! Reader: page images as a continuous vertical scroll or one horizontal page at a time, resume
-//! position, zoom, bookmarks, progress saving.
+//! Reader: page images as a continuous vertical scroll, one horizontal page at a time or an open
+//! book ([`spread`]), resume position, zoom, bookmarks, progress saving.
 //!
 //! **Page numbering.** The server is 1-based with `totalPages = N`. Items use a
 //! clean 1..N model: item `i` is server page `i + 1`.
 //!
 //! The vertical viewer is a GPUI variable-height `list`. Each page's height is `width * aspect`,
 //! where the aspect comes from the image header (`PageImages`) and defaults to [`DEFAULT_ASPECT`]
-//! until known. The list's scroll position also holds the current page in horizontal mode.
+//! until known. The list's scroll position also holds the current page in the paged modes.
+
+mod spread;
 
 use gpui::{
     AnyElement, App, Context, DispatchPhase, EventEmitter, FocusHandle, Focusable, HitboxBehavior,
-    InteractiveElement, IntoElement, KeyDownEvent, ListAlignment, ListOffset, ListState, ObjectFit,
-    ParentElement, Point, Render, ScrollDelta, ScrollHandle, ScrollWheelEvent,
-    StatefulInteractiveElement, Styled, StyledImage as _, Task, Window, WindowControlArea, canvas,
-    div, img, list, point, prelude::*, px, relative, rgb, rgba,
+    InteractiveElement, IntoElement, KeyDownEvent, ListAlignment, ListOffset, ListState,
+    MouseButton, MouseDownEvent, MouseMoveEvent, ObjectFit, ParentElement, Pixels, Point, Render,
+    ScrollDelta, ScrollHandle, ScrollWheelEvent, StatefulInteractiveElement, Styled,
+    StyledImage as _, Task, Window, WindowControlArea, canvas, div, img, list, point, prelude::*,
+    px, relative, rgb, rgba,
 };
 
 use crate::api::ApiClient;
@@ -32,8 +35,11 @@ use crate::ui::pages::settings::HoverTip;
 use crate::ui::shell::window_controls::window_controls;
 use crate::ui::theme;
 
+use self::spread::{Book, Spread, Turn, book_view, is_wide, spread_at};
+
 pub const BASE_WIDTH: f32 = 900.0;
 pub const ZOOM_MIN: f32 = 0.5;
+pub const ZOOM_MAX: f32 = 3.0;
 pub const ZOOM_STEP: f32 = 0.1;
 /// Page height / width used until the real image has been seen.
 pub const DEFAULT_ASPECT: f32 = 1.5;
@@ -48,16 +54,27 @@ const SCROLL_TAU: f32 = 0.08;
 /// by up to this factor.
 const MAX_SNAP_OVERFLOW: f32 = 1.2;
 const MIN_STRETCH_OVERFLOW: f32 = 0.95;
-/// Touchpad scroll events closer together than this are one swipe, which turns at most one page.
+/// Wheel events closer together than this are one gesture. A touchpad swipe turns at most one page.
 const SWIPE_GAP: std::time::Duration = std::time::Duration::from_millis(200);
+/// Pixels the mouse may move while pressed and still count as a click.
+const DRAG_THRESHOLD: f64 = 4.0;
 
 /// `floor(min(3, viewerWidth / 900) * 100) / 100`, never below 1 (`useReaderZoom`).
 pub fn max_zoom(viewer_w: f32) -> f32 {
-    (((viewer_w / BASE_WIDTH).min(3.0) * 100.0).floor() / 100.0).max(1.0)
+    (((viewer_w / BASE_WIDTH).min(ZOOM_MAX) * 100.0).floor() / 100.0).max(1.0)
 }
 
-pub fn clamp_zoom(zoom: f32, viewer_w: f32) -> f32 {
-    ((zoom * 100.0).round() / 100.0).clamp(ZOOM_MIN, max_zoom(viewer_w))
+pub fn clamp_zoom(zoom: f32, max: f32) -> f32 {
+    ((zoom * 100.0).round() / 100.0).clamp(ZOOM_MIN, max)
+}
+
+/// Whether content at scroll `offset` (`-max..=0`) can move by `delta` (negative = towards its end).
+fn can_scroll(offset: f32, max: f32, delta: f32) -> bool {
+    if delta < 0.0 {
+        offset > 0.5 - max
+    } else {
+        offset < -0.5
+    }
 }
 
 pub fn page_width(zoom: f32, viewer_w: f32) -> f32 {
@@ -192,6 +209,18 @@ impl Scroll {
     }
 }
 
+/// Paged modes: how far the wheel has gone past the edge of a page that scrolls.
+#[derive(Clone, Copy)]
+struct Grace {
+    vertical: bool,
+    /// Pixels past the edge; positive past the end, negative before the start.
+    past: f32,
+    /// The part of `past` on screen, eased towards it.
+    shown: f32,
+    last_wheel: std::time::Instant,
+    last_frame: std::time::Instant,
+}
+
 pub struct ReaderPage {
     source: ReaderSource,
     tab_bar: Option<gpui::Entity<TabBar>>,
@@ -210,9 +239,13 @@ pub struct ReaderPage {
     last_page_w: f32,
     scroll: Scroll,
     mode: ReadingMode,
-    /// Scroll position inside the horizontal-mode page.
+    turn: Option<Turn>,
     page_scroll: ScrollHandle,
-    last_swipe: Option<std::time::Instant>,
+    /// Paged modes: the last wheel event, and whether its gesture already turned a page.
+    last_wheel: Option<(std::time::Instant, bool)>,
+    grace: Option<Grace>,
+    /// Paged modes: where the mouse went down on the page and the scroll offset at that moment.
+    drag: Option<(Point<Pixels>, Point<Pixels>)>,
     focus: FocusHandle,
     page_input: gpui::Entity<TextInput>,
     _task: Option<Task<()>>,
@@ -301,8 +334,11 @@ impl ReaderPage {
             last_page_w: 0.0,
             scroll: Scroll::Idle,
             mode,
+            turn: None,
             page_scroll: ScrollHandle::new(),
-            last_swipe: None,
+            last_wheel: None,
+            grace: None,
+            drag: None,
             focus,
             page_input,
             _task: None,
@@ -526,8 +562,17 @@ impl ReaderPage {
             step = pending;
         }
         let pending = pending - step;
-        list.scroll_by(px(step));
-        self.scroll = if pending.abs() >= 0.5 {
+        let at_edge = if self.mode == ReadingMode::Vertical {
+            list.scroll_by(px(step));
+            false
+        } else {
+            let offset = self.page_scroll.offset();
+            let y = offset.y - px(step);
+            let clamped = y.clamp(-self.page_scroll.max_offset().y, px(0.0));
+            self.page_scroll.set_offset(point(offset.x, clamped));
+            clamped != y
+        };
+        self.scroll = if pending.abs() >= 0.5 && !at_edge {
             window.request_animation_frame();
             Scroll::Easing {
                 pending,
@@ -540,6 +585,9 @@ impl ReaderPage {
 
     fn go_to_page(&mut self, page: u32, cx: &mut Context<Self>) {
         self.scroll = Scroll::Idle;
+        self.turn = None;
+        self.drag = None;
+        self.land(true);
         if let Some(list) = self.list() {
             let page = page.clamp(1, self.total().max(1));
             list.scroll_to(ListOffset {
@@ -551,56 +599,232 @@ impl ReaderPage {
         }
     }
 
-    /// Move `delta` pages from the one the list is positioned on.
-    fn turn_page(&mut self, delta: i32, cx: &mut Context<Self>) {
-        let Some(list) = self.list() else {
-            return;
-        };
-        let page = list.logical_scroll_top().item_ix as i32 + 1;
-        self.go_to_page((page + delta).max(1) as u32, cx);
+    fn spread(&self, cx: &App) -> Option<Spread> {
+        if self.mode != ReadingMode::DoublePage {
+            return None;
+        }
+        let page = self.list()?.logical_scroll_top().item_ix as u32 + 1;
+        let total = self.total();
+        let images = self.images.read(cx);
+        Some(spread_at(page.min(total), total, |p| {
+            images.aspect(p).is_some_and(is_wide)
+        }))
     }
 
-    /// Horizontal mode: the wheel scrolls within the page and turns it once the page cannot scroll
-    /// further that way. Returns whether the event was used up.
-    fn wheel_page(&mut self, ev: &ScrollWheelEvent, cx: &mut Context<Self>) -> bool {
-        let delta = ev.delta.pixel_delta(px(20.0));
-        let (dx, dy) = (f32::from(delta.x), f32::from(delta.y));
-        let offset = self.page_scroll.offset();
-        let max = self.page_scroll.max_offset();
-        let vertical = dy.abs() > dx.abs();
-        let (d, offset, max) = if vertical {
-            (dy, f32::from(offset.y), f32::from(max.y))
-        } else {
-            (dx, f32::from(offset.x), f32::from(max.x))
+    /// Paged modes: the page a turn leads to, unless the comic ends there.
+    fn turn_target(&self, forward: bool, cx: &App) -> Option<u32> {
+        let page = self.list()?.logical_scroll_top().item_ix as u32 + 1;
+        let (first, last) = self.spread(cx).unwrap_or((page, page));
+        let page = if forward { last + 1 } else { first - 1 };
+        (1..=self.total()).contains(&page).then_some(page)
+    }
+
+    fn turn_page(&mut self, forward: bool, cx: &mut Context<Self>) {
+        let Some(page) = self.turn_target(forward, cx) else {
+            return;
         };
+        let from = self.spread(cx);
+        self.go_to_page(page, cx);
+        self.land(forward);
+        self.turn = from.map(|from| Turn {
+            from,
+            forward,
+            started: std::time::Instant::now(),
+        });
+    }
+
+    /// Paged modes: show the start of the page in reading order, or its end when paging back. The
+    /// offsets are out of range on purpose: layout clamps them to the new page.
+    fn land(&mut self, at_start: bool) {
+        const END: f32 = -1.0e6;
+        let edge = |start: bool| px(if start { 0.0 } else { END });
+        let rtl = self.mode == ReadingMode::HorizontalRtl;
+        self.grace = None;
+        self.page_scroll
+            .set_offset(point(edge(at_start != rtl), edge(at_start)));
+    }
+
+    /// Paged modes: whether the page can still scroll by `dy` (positive = down) once the pending
+    /// easing is done.
+    fn can_scroll_page(&self, dy: f32) -> bool {
+        let y = f32::from(self.page_scroll.offset().y) - self.scroll.pending();
+        let max = f32::from(self.page_scroll.max_offset().y);
+        can_scroll(y, max, -dy)
+    }
+
+    /// Paged modes: scroll within the page, or turn it when it is at its edge. A held key stops at
+    /// the edge of a page that scrolls.
+    fn scroll_or_turn(&mut self, dy: f32, held: bool, cx: &mut Context<Self>) {
+        if self.can_scroll_page(dy) {
+            self.scroll_smooth(dy, cx);
+        } else if !held || self.page_scroll.max_offset().y <= px(0.5) {
+            self.turn_page(dy > 0.0, cx);
+        }
+    }
+
+    /// Paged modes: the wheel scrolls within the page. Past its edge the wheel
+    /// first moves through a grace strip, so scrolling to the end does not run into the next page;
+    /// a page that fits turns at once. Returns whether the event was used up.
+    fn wheel_page(&mut self, ev: &ScrollWheelEvent, cx: &mut Context<Self>) -> bool {
+        let delta = ev.delta.pixel_delta(px(WHEEL_LINE_PX));
+        let (dx, dy) = (f32::from(delta.x), f32::from(delta.y));
+        let vertical = dy.abs() > dx.abs();
+        let d = if vertical { dy } else { dx };
         if d == 0.0 {
             return false;
         }
-        let same_swipe = matches!(ev.delta, ScrollDelta::Pixels(_)) && {
-            let now = std::time::Instant::now();
-            self.last_swipe
-                .replace(now)
-                .is_some_and(|t| now - t < SWIPE_GAP)
+        let max = self.page_scroll.max_offset();
+        let max = f32::from(if vertical { max.y } else { max.x });
+        // Windows touchpads report fractions of a line instead of pixels.
+        let (lines, touchpad) = match ev.delta {
+            ScrollDelta::Pixels(_) => (false, true),
+            ScrollDelta::Lines(l) => (true, l.x.abs().max(l.y.abs()) < 1.0),
         };
-        let can_scroll = if d < 0.0 {
-            offset > 0.5 - max
+        let now = std::time::Instant::now();
+        let turned = self
+            .last_wheel
+            .filter(|(t, _)| now - *t < SWIPE_GAP)
+            .map(|(_, turned)| turned);
+        self.last_wheel = Some((now, turned == Some(true)));
+        if touchpad && turned == Some(true) {
+            // What is left of the swipe that turned the page must not scroll the new one.
+            return true;
+        }
+        if let Some(grace) = self.grace
+            && grace.vertical == vertical
+            && grace.past * d > 0.0
+        {
+            // Scrolling back leaves the grace strip before it moves the page.
+            let past = grace.past - d;
+            self.set_grace(vertical, if past * d > 0.0 { past } else { 0.0 }, now, cx);
+            return true;
+        }
+        let room = if vertical {
+            self.can_scroll_page(-dy)
         } else {
-            offset < -0.5
+            can_scroll(f32::from(self.page_scroll.offset().x), max, dx)
         };
-        if can_scroll {
+        if room {
+            if vertical && lines {
+                self.scroll_smooth(-dy, cx);
+                return true;
+            }
             return false;
         }
-        if !same_swipe {
-            let mirrored = !vertical && self.mode == ReadingMode::HorizontalRtl;
-            self.turn_page(if (d < 0.0) != mirrored { 1 } else { -1 }, cx);
+        if vertical && self.scroll.pending() != 0.0 {
+            // Still easing towards the edge: the strip starts once the page is there.
+            return true;
         }
+        let mirrored = !vertical && self.mode == ReadingMode::HorizontalRtl;
+        let forward = (d < 0.0) != mirrored;
+        if self.turn_target(forward, cx).is_none() {
+            return true;
+        }
+        if max > 0.5 {
+            let past = self
+                .grace
+                .filter(|g| g.vertical == vertical)
+                .map_or(0.0, |g| g.past)
+                - d;
+            if past.abs() < self.stores.prefs.read(cx).prefs.turn_grace_px {
+                self.set_grace(vertical, past, now, cx);
+                return true;
+            }
+        } else if touchpad && turned.is_some() {
+            return true;
+        }
+        self.turn_page(forward, cx);
+        self.last_wheel = Some((now, true));
         true
     }
 
+    fn set_grace(
+        &mut self,
+        vertical: bool,
+        past: f32,
+        now: std::time::Instant,
+        cx: &mut Context<Self>,
+    ) {
+        let (shown, last_frame) = self
+            .grace
+            .filter(|g| g.vertical == vertical)
+            .map_or((0.0, now), |g| (g.shown, g.last_frame));
+        self.grace = Some(Grace {
+            vertical,
+            past,
+            shown,
+            last_wheel: now,
+            last_frame,
+        });
+        cx.notify();
+    }
+
+    fn step_grace(&mut self, window: &mut Window, cx: &App) {
+        let Some(mut grace) = self.grace else {
+            return;
+        };
+        let now = std::time::Instant::now();
+        let hold = self.stores.prefs.read(cx).prefs.turn_grace_hold_ms;
+        if (now - grace.last_wheel).as_millis() > hold.into() {
+            grace.past = 0.0;
+        }
+        let dt = (now - grace.last_frame).as_secs_f32().min(0.05);
+        grace.shown += (grace.past - grace.shown) * (1.0 - (-dt / SCROLL_TAU).exp());
+        grace.last_frame = now;
+        let resting = grace.past == 0.0 && grace.shown.abs() < 0.5;
+        self.grace = (!resting).then_some(grace);
+        if !resting {
+            window.request_animation_frame();
+        }
+    }
+
+    fn drag_page(&mut self, ev: &MouseMoveEvent, cx: &mut Context<Self>) {
+        if ev.pressed_button != Some(MouseButton::Left) {
+            self.drag = None;
+        }
+        let Some((from, offset)) = self.drag else {
+            return;
+        };
+        let moved = ev.position - from;
+        if moved.magnitude() > DRAG_THRESHOLD {
+            self.scroll = Scroll::Idle;
+            self.page_scroll.set_offset(offset + moved);
+            cx.notify();
+        }
+    }
+
+    /// Paged modes zoom relative to a page that already fits, so their limit is not tied to the
+    /// viewer's width.
+    fn zoom_limit(&self) -> f32 {
+        if self.mode == ReadingMode::Vertical {
+            max_zoom(self.viewer_w)
+        } else {
+            ZOOM_MAX
+        }
+    }
+
+    fn set_fit_width(&mut self, fit: bool, cx: &mut Context<Self>) {
+        self.scroll = Scroll::Idle;
+        self.stores
+            .prefs
+            .update(cx, |p, cx| p.update(cx, |p| p.fit_width = fit));
+        self.zoom_to(1.0, cx);
+        self.land(true);
+    }
+
     fn zoom_to(&mut self, zoom: f32, cx: &mut Context<Self>) {
-        let zoom = clamp_zoom(zoom, self.viewer_w);
+        let zoom = clamp_zoom(zoom, self.zoom_limit());
         if (zoom - self.zoom).abs() < 1e-4 {
             return;
+        }
+        if self.mode != ReadingMode::Vertical {
+            // Keep the middle of the viewer in place.
+            let ratio = zoom / self.zoom.clamp(ZOOM_MIN, self.zoom_limit());
+            let middle = point(px(self.viewer_w / 2.0), px(self.viewer_h / 2.0));
+            let offset = self.page_scroll.offset();
+            self.scroll = Scroll::Idle;
+            self.page_scroll
+                .set_offset(middle - (middle - offset) * ratio);
         }
         self.zoom = zoom;
         self.stores
@@ -610,16 +834,19 @@ impl ReaderPage {
     }
 
     fn zoom_by(&mut self, delta: f32, cx: &mut Context<Self>) {
-        let current = self.zoom.min(max_zoom(self.viewer_w));
+        let current = self.zoom.min(self.zoom_limit());
         self.zoom_to(current + delta, cx);
     }
 
     /// `useReaderProgress`: every page change is written through the debounced comic cache.
     fn on_page_changed(&mut self, cx: &mut Context<Self>) {
+        let spread = self.spread(cx);
         let Load::Ready(loaded) = &mut self.load else {
             return;
         };
-        if !loaded.touched && self.current == loaded.initial {
+        // A spread counts as its last page, which need not be the one the reader opened on.
+        let (first, last) = spread.unwrap_or((self.current, self.current));
+        if !loaded.touched && (first..=last).contains(&loaded.initial) {
             return;
         }
         loaded.touched = true;
@@ -674,10 +901,18 @@ impl ReaderPage {
         }
         let page_px = self.viewer_h * 0.9;
         let horizontal = self.mode != ReadingMode::Vertical;
+        let double_page = self.mode == ReadingMode::DoublePage;
         match key {
-            "pagedown" | "down" if horizontal => self.turn_page(1, cx),
-            "pageup" | "up" if horizontal => self.turn_page(-1, cx),
-            "space" if horizontal => self.turn_page(if m.shift { -1 } else { 1 }, cx),
+            "right" if double_page => self.turn_page(true, cx),
+            "left" if double_page => self.turn_page(false, cx),
+            "down" if horizontal => self.scroll_or_turn(80.0, ev.is_held, cx),
+            "up" if horizontal => self.scroll_or_turn(-80.0, ev.is_held, cx),
+            "pagedown" if horizontal => self.scroll_or_turn(page_px, ev.is_held, cx),
+            "pageup" if horizontal => self.scroll_or_turn(-page_px, ev.is_held, cx),
+            "space" if horizontal => {
+                let dy = if m.shift { -page_px } else { page_px };
+                self.scroll_or_turn(dy, ev.is_held, cx);
+            }
             "end" if horizontal => self.go_to_page(self.total(), cx),
             "escape" if self.bookmarks_open => {
                 self.bookmarks_open = false;
@@ -835,6 +1070,7 @@ impl ReaderPage {
                     ReadingMode::Vertical,
                     ReadingMode::Horizontal,
                     ReadingMode::HorizontalRtl,
+                    ReadingMode::DoublePage,
                 ]
                 .map(|v| (v, v.label())),
                 self.mode,
@@ -843,6 +1079,20 @@ impl ReaderPage {
                 cx,
                 |p, v, cx| p.update(cx, |p| p.reading_mode = v),
             ))
+            .when(self.mode == ReadingMode::DoublePage, |s| {
+                let fit = self.stores.prefs.read(cx).prefs.fit_width;
+                let (label, tip) = if fit {
+                    ("Fit page", "Show the whole spread")
+                } else {
+                    ("Fit width", "Fill the width of the screen")
+                };
+                s.child(
+                    tool_button("reader-fit")
+                        .tooltip(move |_, cx| cx.new(|_| HoverTip(tip.into())).into())
+                        .on_click(cx.listener(move |this, _, _, cx| this.set_fit_width(!fit, cx)))
+                        .child(label),
+                )
+            })
             .child(
                 tool_button("reader-zoom-reset")
                     .tooltip(|_, cx| cx.new(|_| HoverTip("Reset zoom (Ctrl+0)".into())).into())
@@ -989,6 +1239,46 @@ impl ReaderPage {
         )
     }
 
+    fn paged_content(&self, page: gpui::Div, cx: &mut Context<Self>) -> AnyElement {
+        let (x, y) = match self.grace {
+            Some(g) if g.vertical => (0.0, -g.shown.round()),
+            Some(g) => (-g.shown.round(), 0.0),
+            None => (0.0, 0.0),
+        };
+        div()
+            .id("reader-page")
+            // Moves the whole scroll area, which leaves its scroll range alone.
+            .relative()
+            .left(px(x))
+            .top(px(y))
+            .track_scroll(&self.page_scroll)
+            // Repaint so the next wheel event sees the new offset.
+            .on_scroll_wheel(cx.listener(|_, _, _, cx| cx.notify()))
+            .size_full()
+            .flex()
+            .overflow_scroll()
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, ev: &MouseDownEvent, _, _| {
+                    this.drag = Some((ev.position, this.page_scroll.offset()));
+                }),
+            )
+            .on_mouse_move(cx.listener(|this, ev, _, cx| this.drag_page(ev, cx)))
+            .items_start()
+            // Grows with the page. Auto margins would push the top of a tall page out of reach.
+            .child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .justify_center()
+                    .min_w_full()
+                    .min_h_full()
+                    .child(page),
+            )
+            .into_any_element()
+    }
+
     fn next_button(&self, next: LibraryEntry, cx: &mut Context<Self>) -> impl IntoElement {
         let target = next.uid.clone();
         div()
@@ -1110,15 +1400,13 @@ impl Render for ReaderPage {
         let size = window.viewport_size();
         self.viewer_w = f32::from(size.width);
         self.viewer_h = f32::from(size.height);
-        // Re-clamp on resize without touching the saved preference.
-        let zoom = self.zoom.clamp(ZOOM_MIN, max_zoom(self.viewer_w));
-        let page_w = page_width(zoom, self.viewer_w);
-
         let mode = self.stores.prefs.read(cx).prefs.reading_mode;
         if mode != self.mode {
             self.mode = mode;
             self.scroll = Scroll::Idle;
-            self.page_scroll.set_offset(Point::default());
+            self.turn = None;
+            self.drag = None;
+            self.land(true);
             if let Some(list) = self.list() {
                 list.scroll_to(ListOffset {
                     item_ix: self.current as usize - 1,
@@ -1127,6 +1415,9 @@ impl Render for ReaderPage {
             }
         }
         let horizontal = mode != ReadingMode::Vertical;
+        // Re-clamp on resize without touching the saved preference.
+        let zoom = self.zoom.clamp(ZOOM_MIN, self.zoom_limit());
+        let page_w = page_width(zoom, self.viewer_w);
 
         let mut viewer = None;
         let ready = match &self.load {
@@ -1139,10 +1430,15 @@ impl Render for ReaderPage {
                 list_state.remeasure();
             }
             self.step_scroll(&list_state, window);
+            self.step_grace(window, cx);
 
             let top = list_state.logical_scroll_top();
             let total = total_pages as usize;
-            let current_ix = if horizontal {
+            let spread = self.spread(cx);
+            let current_ix = if let Some((_, last)) = spread {
+                // The last page, so that the final spread counts as finishing the comic.
+                last as usize - 1
+            } else if horizontal {
                 top.item_ix.min(total - 1)
             } else {
                 let store = self.images.read(cx);
@@ -1157,7 +1453,6 @@ impl Render for ReaderPage {
             let page = current_ix as u32 + 1;
             if page != self.current {
                 self.current = page;
-                self.page_scroll.set_offset(point(px(0.0), px(0.0)));
                 // Side effects (progress write) must not run inside render.
                 cx.spawn(async move |this, cx| {
                     this.update(cx, |t, cx| t.on_page_changed(cx)).ok();
@@ -1172,29 +1467,61 @@ impl Render for ReaderPage {
             } else {
                 (self.viewer_h / (page_w * DEFAULT_ASPECT)).ceil() as u32 + 1
             };
-            let (lo, hi) = (
-                first.saturating_sub(1).max(1),
-                (first + visible + 2).min(total_pages),
-            );
-            self.images.update(cx, |s, cx| s.want(lo..=hi, first, cx));
+            let (lo, hi) = match spread {
+                // Both neighbouring spreads, which a turn uncovers.
+                Some((first, last)) => (first.saturating_sub(2), last + 2),
+                None => (first.saturating_sub(1), first + visible + 2),
+            };
+            let (lo, hi) = (lo.max(1), hi.min(total_pages));
+            self.images.update(cx, |s, cx| {
+                s.want(lo..=hi, first, cx);
+                if spread.is_some() {
+                    // Wide pages further back decide which pages face each other here.
+                    s.measure_back(first, is_wide, cx);
+                }
+            });
 
             let images = self.images.clone();
             let me = cx.entity();
-            let content = if horizontal {
+            let content = if let Some(spread) = spread {
+                // Decode the neighbours now, so a turning leaf is never blank.
+                for page in lo..=hi {
+                    let image = match images.read(cx).get(page) {
+                        Some(PageImg::Ready(image)) => image.clone(),
+                        _ => continue,
+                    };
+                    image.use_render_image(window, cx);
+                }
+                let turn = self
+                    .turn
+                    .and_then(|t| Some((t, t.progress(std::time::Instant::now())?)));
+                if turn.is_some() {
+                    window.request_animation_frame();
+                } else {
+                    self.turn = None;
+                }
+                let fit_width = self.stores.prefs.read(cx).prefs.fit_width;
+                let store = images.read(cx);
+                let book = |spread| {
+                    let aspect = |p| store.aspect(p).unwrap_or(DEFAULT_ASPECT);
+                    Book::new(
+                        spread,
+                        aspect,
+                        fit_width,
+                        zoom,
+                        self.viewer_w,
+                        self.viewer_h,
+                    )
+                };
+                let turn = turn.map(|(t, progress)| (book(t.from), t.forward, progress));
+                let view = book_view(&book(spread), turn, &images, cx);
+                self.paged_content(view, cx)
+            } else if horizontal {
                 let aspect = images.read(cx).aspect(page).unwrap_or(DEFAULT_ASPECT);
                 let stretch = self.stores.prefs.read(cx).prefs.stretch_pages;
                 let (w, h) =
                     horizontal_page_size(aspect, zoom, self.viewer_w, self.viewer_h, stretch);
-                div()
-                    .id("reader-page")
-                    .track_scroll(&self.page_scroll)
-                    // Repaint so the next wheel event sees the new offset.
-                    .on_scroll_wheel(cx.listener(|_, _, _, cx| cx.notify()))
-                    .size_full()
-                    .flex()
-                    .overflow_scroll()
-                    .child(page_frame(current_ix, w, h, &images, cx).m_auto())
-                    .into_any_element()
+                self.paged_content(page_frame(current_ix, w, h, &images, cx), cx)
             } else {
                 list(list_state, move |ix, _, cx| {
                     page_item(ix, page_w, &images, cx)
@@ -1207,6 +1534,12 @@ impl Render for ReaderPage {
                     .id("reader-viewer")
                     .size_full()
                     .on_click(cx.listener(|this, ev: &gpui::ClickEvent, window, cx| {
+                        if let gpui::ClickEvent::Mouse(m) = ev
+                            && this.mode != ReadingMode::Vertical
+                            && (m.up.position - m.down.position).magnitude() > DRAG_THRESHOLD
+                        {
+                            return;
+                        }
                         if ev.click_count() >= 2 {
                             window.toggle_fullscreen();
                         }
@@ -1300,9 +1633,9 @@ mod tests {
         assert_eq!(max_zoom(600.0), 1.0);
         assert_eq!(max_zoom(1240.0), 1.37);
         assert_eq!(max_zoom(5000.0), 3.0);
-        assert_eq!(clamp_zoom(9.0, 1240.0), 1.37);
-        assert_eq!(clamp_zoom(0.1, 1240.0), 0.5);
-        assert_eq!(clamp_zoom(0.7000001, 1240.0), 0.7);
+        assert_eq!(clamp_zoom(9.0, 1.37), 1.37);
+        assert_eq!(clamp_zoom(0.1, 1.37), 0.5);
+        assert_eq!(clamp_zoom(0.7000001, 1.37), 0.7);
     }
 
     #[test]

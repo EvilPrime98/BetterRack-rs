@@ -20,6 +20,10 @@ pub enum ReadingMode {
     Horizontal,
     #[serde(rename = "horizontal-rtl")]
     HorizontalRtl,
+    /// Two facing pages, like an open printed issue.
+    /// `realistic` is its name in earlier builds.
+    #[serde(rename = "double-page", alias = "realistic")]
+    DoublePage,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -82,6 +86,7 @@ impl ReadingMode {
             Self::Vertical => "vertical",
             Self::Horizontal => "horizontal",
             Self::HorizontalRtl => "right to left",
+            Self::DoublePage => "double page",
         }
     }
 }

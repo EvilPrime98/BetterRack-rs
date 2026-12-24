@@ -16,6 +16,12 @@ pub struct Prefs {
     pub zoom: f32,
     pub reading_mode: ReadingMode,
     pub stretch_pages: bool,
+    /// Double-page mode: size the spread to the width of the screen instead of showing all of it.
+    pub fit_width: bool,
+    /// Paged reading modes: extra pixels to scroll past the edge of a page before it turns.
+    pub turn_grace_px: f32,
+    /// How long the wheel rests, in milliseconds, before the page springs back to its edge.
+    pub turn_grace_hold_ms: u32,
     pub structure: LibraryStructure,
     pub sidebar_compact: bool,
     pub sidebar_collapsed: bool,
@@ -33,6 +39,9 @@ impl Default for Prefs {
             zoom: 1.0,
             reading_mode: ReadingMode::Vertical,
             stretch_pages: false,
+            fit_width: false,
+            turn_grace_px: 100.0,
+            turn_grace_hold_ms: 500,
             structure: LibraryStructure::Folders,
             sidebar_compact: false,
             sidebar_collapsed: false,
@@ -137,6 +146,16 @@ mod tests {
         assert_eq!(p.comic_type, ComicsType::Cover);
         assert!(p.ask_stop_downloads);
         assert!(p.ad_blocking);
+        assert_eq!((p.turn_grace_px, p.turn_grace_hold_ms), (100.0, 500));
         assert_eq!(p.zoom, 1.0);
+    }
+
+    #[test]
+    fn double_page_mode_loads_under_its_old_name() {
+        for name in ["double-page", "realistic"] {
+            let json = format!(r#"{{"readingMode":"{name}"}}"#);
+            let p: Prefs = serde_json::from_str(&json).unwrap();
+            assert_eq!(p.reading_mode, ReadingMode::DoublePage);
+        }
     }
 }
