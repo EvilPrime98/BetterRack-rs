@@ -7,6 +7,8 @@ export function useReaderPageTracking(
     uid: string | undefined,
     pages: string[],
     viewerRef: RefObject<HTMLElement | null>,
+    /** Double-page mode has no page elements to scroll to or observe. */
+    isBook: boolean,
 ) {
     const [currentPage, setCurrentPage] = useState(1);
     const [isReady, setIsReady] = useState(false);
@@ -14,10 +16,11 @@ export function useReaderPageTracking(
 
     const goToPage = useCallback(
         (page: number, block: ScrollLogicalPosition = 'start') => {
+            if (isBook) return setCurrentPage(page);
             const $page = viewerRef.current?.children[page - 1] as HTMLElement | undefined;
             $page?.scrollIntoView({ block, inline: 'start' });
         },
-        [viewerRef],
+        [viewerRef, isBook],
     );
 
     useEffect(() => {
@@ -37,6 +40,7 @@ export function useReaderPageTracking(
         const pageOf = new Map<HTMLElement, number>();
         elements.forEach((el, i) => pageOf.set(el, i + 1));
 
+        if (isBook) return;
         goToPage(range.targetInd);
 
         const observer = new IntersectionObserver(
@@ -55,7 +59,7 @@ export function useReaderPageTracking(
         observerRef.current = observer;
 
         return () => observer.disconnect();
-    }, [pages, uid, viewerRef, goToPage]);
+    }, [pages, uid, viewerRef, goToPage, isBook]);
 
     return { currentPage, isReady, goToPage };
 }

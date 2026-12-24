@@ -5,6 +5,9 @@ import { withAuthQuery } from '@/services/server-config.service';
 export const RENDER_BEHIND = 3;
 export const RENDER_AHEAD = 6;
 
+export const pageSrc = (uid: string, page: number) =>
+    withAuthQuery(`${API_URL}/read/${uid}/pages/${page}`);
+
 export async function preloadWindow(uid: string, numPages: number, savedPage: number) {
     const range = getWindowRange(numPages, savedPage);
     if (!range) return;

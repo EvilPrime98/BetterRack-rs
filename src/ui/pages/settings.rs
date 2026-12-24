@@ -10,7 +10,7 @@
 
 use gpui::{
     AppContext as _, Context, Entity, InteractiveElement, IntoElement, ParentElement, Render,
-    SharedString, StatefulInteractiveElement, Styled, Subscription, Window, div,
+    ScrollHandle, SharedString, StatefulInteractiveElement, Styled, Subscription, Window, div,
     prelude::FluentBuilder as _, px, rgb,
 };
 
@@ -20,9 +20,11 @@ use crate::api::{ApiClient, ApiResult};
 use crate::model::{IdentifySource, MetronStatus, SettingsUpdate};
 use crate::platform::server_config;
 use crate::state::Stores;
+use crate::state::prefs::Prefs;
 use crate::ui::components::button::{ButtonVariant, button};
 use crate::ui::components::checkbox::checkbox;
 use crate::ui::components::items_grid::PAGE_PAD_X;
+use crate::ui::components::smooth_scroll::{SmoothScroll, wheel_capture};
 use crate::ui::components::text_input::{TextInput, TextInputEvent};
 use crate::ui::confirm::{self, ConfirmOptions};
 use crate::ui::icons::{Icon, icon};
@@ -30,6 +32,22 @@ use crate::ui::modals;
 use crate::ui::{theme, toast};
 
 const STRETCH_PAGES_HINT: &str = "In horizontal reading modes, slightly stretch pages that nearly match the screen, hiding the side strips.";
+const FIT_WIDTH_HINT: &str = "In the double page mode, make the pages as wide as the screen and scroll down to read the rest.";
+const TURN_GRACE_HINT: &str = "How far to scroll past the edge of the pages before they change. Applies when the pages are taller or wider than the window.";
+const TURN_GRACE_HOLD_HINT: &str =
+    "How long to wait after you stop scrolling before the pages return to their edge.";
+const TURN_GRACES: [(f32, &str); 4] = [
+    (0.0, "Off"),
+    (50.0, "Short"),
+    (100.0, "Medium"),
+    (200.0, "Long"),
+];
+const TURN_GRACE_HOLDS: [(u32, &str); 4] = [
+    (250, "0.25 s"),
+    (500, "0.5 s"),
+    (1000, "1 s"),
+    (2000, "2 s"),
+];
 const SOURCE_HINT: &str = "Only the chosen source is used. Comics already identified keep their metadata until you re-identify them.";
 /// Oracle provider ids as the server knows them, with their button labels.
 const ORACLE_PROVIDERS: [(&str, &str); 3] = [
@@ -88,6 +106,8 @@ pub struct SettingsPage {
     folder_error: String,
     /// True while a native folder dialog is open; blocks re-triggering Browse.
     picker_open: bool,
+    scroll: ScrollHandle,
+    smooth: SmoothScroll,
     _subs: Vec<Subscription>,
 }
 
@@ -144,6 +164,8 @@ impl SettingsPage {
             settings_error: String::new(),
             folder_error: String::new(),
             picker_open: false,
+            scroll: ScrollHandle::new(),
+            smooth: SmoothScroll::default(),
             _subs: subs,
         };
         page.refresh_metron(cx);
@@ -489,6 +511,49 @@ impl SettingsPage {
             .child(Self::hint(hint).pl(px(24.0)))
     }
 
+    fn pref_choice<V: Copy + PartialEq + 'static>(
+        id: &'static str,
+        label: &'static str,
+        hint: &'static str,
+        options: impl IntoIterator<Item = (V, &'static str)>,
+        current: V,
+        set: fn(&mut Prefs, V),
+        cx: &Context<Self>,
+    ) -> gpui::Div {
+        let buttons = options.into_iter().map(|(value, text)| {
+            let variant = if value == current {
+                ButtonVariant::Classic
+            } else {
+                ButtonVariant::Secondary
+            };
+            button(
+                text,
+                text,
+                variant,
+                cx.listener(move |this, _, _, cx| {
+                    this.stores
+                        .prefs
+                        .update(cx, |p, cx| p.update(cx, |p| set(p, value)));
+                    cx.notify();
+                }),
+            )
+        });
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(8.0))
+            .child(Self::label(label))
+            .child(
+                div()
+                    .id(id)
+                    .self_start()
+                    .flex()
+                    .gap(px(8.0))
+                    .children(buttons),
+            )
+            .child(Self::hint(hint))
+    }
+
     fn is_dirty(&self, cx: &Context<Self>) -> bool {
         let s = &self.stores.settings.read(cx).settings;
         self.api_url.read(cx).value().to_string() != s.api_url
@@ -522,7 +587,14 @@ impl SettingsPage {
 }
 
 impl Render for SettingsPage {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let scroll = self.scroll.clone();
+        self.smooth.step(window, |dy| {
+            let mut offset = scroll.offset();
+            offset.y -= px(dy);
+            scroll.set_offset(offset);
+        });
+
         let (output_dirs, server_url) = {
             let s = self.stores.settings.read(cx);
             (
@@ -611,9 +683,15 @@ impl Render for SettingsPage {
             .child(Self::label("API URL"))
             .child(div().flex().child(Self::field(&self.api_url)));
 
-        let (local_tabs, stretch_pages) = {
+        let (local_tabs, stretch_pages, fit_width, turn_grace, turn_grace_hold) = {
             let p = &self.stores.prefs.read(cx).prefs;
-            (p.local_tabs, p.stretch_pages)
+            (
+                p.local_tabs,
+                p.stretch_pages,
+                p.fit_width,
+                p.turn_grace_px,
+                p.turn_grace_hold_ms,
+            )
         };
         let reading = Self::section("Reading", "Changes apply immediately.")
             .child(checkbox(
@@ -638,7 +716,40 @@ impl Render for SettingsPage {
                     }),
                 ),
                 STRETCH_PAGES_HINT,
-            ));
+            ))
+            .child(Self::option(
+                checkbox(
+                    "fit-width",
+                    "Fit double pages to the width of the screen",
+                    fit_width,
+                    cx.listener_toggle(|this, on, cx| {
+                        this.stores
+                            .prefs
+                            .update(cx, |p, cx| p.update(cx, |p| p.fit_width = on));
+                    }),
+                ),
+                FIT_WIDTH_HINT,
+            ))
+            .child(Self::pref_choice(
+                "turn-grace",
+                "Extra scroll before changing pages",
+                TURN_GRACE_HINT,
+                TURN_GRACES,
+                turn_grace,
+                |p, v| p.turn_grace_px = v,
+                cx,
+            ))
+            .when(turn_grace > 0.0, |s| {
+                s.child(Self::pref_choice(
+                    "turn-grace-hold",
+                    "Return to the edge after",
+                    TURN_GRACE_HOLD_HINT,
+                    TURN_GRACE_HOLDS,
+                    turn_grace_hold,
+                    |p, v| p.turn_grace_hold_ms = v,
+                    cx,
+                ))
+            });
 
         let folder_rows: Vec<gpui::AnyElement> = if output_dirs.is_empty() {
             vec![
@@ -963,28 +1074,41 @@ impl Render for SettingsPage {
             .child(header)
             .child(
                 div()
-                    .id("settings-scroll")
+                    .relative()
                     .flex_1()
                     .min_h_0()
-                    .overflow_y_scroll()
-                    .px(px(PAGE_PAD_X))
-                    .py(px(16.0))
                     .child(
                         div()
-                            .flex()
-                            .flex_col()
-                            .gap(px(16.0))
-                            .w_full()
-                            .max_w(px(920.0))
-                            .mx_auto()
-                            .child(folders)
-                            .child(identification)
-                            .child(reading)
-                            .child(downloads)
-                            .child(store)
-                            .child(assistant)
-                            .child(server),
-                    ),
+                            .id("settings-scroll")
+                            .size_full()
+                            .track_scroll(&self.scroll)
+                            .overflow_y_scroll()
+                            .px(px(PAGE_PAD_X))
+                            .py(px(16.0))
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .gap(px(16.0))
+                                    .w_full()
+                                    .max_w(px(920.0))
+                                    .mx_auto()
+                                    .child(folders)
+                                    .child(identification)
+                                    .child(reading)
+                                    .child(downloads)
+                                    .child(store)
+                                    .child(assistant)
+                                    .child(server),
+                            ),
+                    )
+                    .child(wheel_capture(cx, |this: &mut Self, dy, cx| {
+                        this.smooth.push(dy);
+                        let above = -f32::from(this.scroll.offset().y);
+                        let max = f32::from(this.scroll.max_offset().y);
+                        this.smooth.limit(above, max - above);
+                        cx.notify();
+                    })),
             )
     }
 }

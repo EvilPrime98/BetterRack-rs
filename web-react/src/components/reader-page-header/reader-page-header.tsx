@@ -20,6 +20,8 @@ export function ReaderPageHeader({
     goBack,
     onRefresh,
     onZoomReset,
+    fitWidth,
+    onFitWidthChange,
 }: {
     title: string;
     currentPage: number;
@@ -32,6 +34,8 @@ export function ReaderPageHeader({
     goBack: () => void;
     onRefresh: () => void;
     onZoomReset: () => void;
+    fitWidth: boolean;
+    onFitWidthChange: (fit: boolean) => void;
 }) {
     const [menuOpen, setMenuOpen] = useState(false);
     const menuRef = useRef<HTMLDivElement>(null);
@@ -123,6 +127,7 @@ export function ReaderPageHeader({
                     { value: 'vertical', label: 'Vertical' },
                     { value: 'horizontal', label: 'Horizontal' },
                     { value: 'horizontal-rtl', label: 'Right to left' },
+                    { value: 'double-page', label: 'Double page' },
                 ]}
                 onChange={onReadingModeChange}
             />
@@ -143,6 +148,17 @@ export function ReaderPageHeader({
                 />
                 {`/ ${totalPages}`}
             </span>
+
+            {readingMode === 'double-page' && (
+                <button
+                    type="button"
+                    className={`${styles.toolButton} ${styles.fitButton}`}
+                    title={fitWidth ? 'Show the whole spread' : 'Fill the width of the screen'}
+                    onClick={() => onFitWidthChange(!fitWidth)}
+                >
+                    {fitWidth ? 'Fit page' : 'Fit width'}
+                </button>
+            )}
 
             <button
                 type="button"

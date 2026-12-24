@@ -35,6 +35,29 @@ const SOURCE_HINT =
 const STRETCH_PAGES_HINT =
     'Slightly stretch pages that nearly match the screen, hiding the side strips.';
 
+const FIT_WIDTH_HINT =
+    'In the double page mode, make the pages as wide as the screen and scroll down to read the rest.';
+
+const TURN_GRACE_HINT =
+    'How far to scroll past the edge of the pages before they change. Applies when the pages are taller than the window.';
+
+const TURN_GRACE_HOLD_HINT =
+    'How long to wait after you stop scrolling before the pages return to their edge.';
+
+const TURN_GRACES: [number, string][] = [
+    [0, 'Off'],
+    [50, 'Short'],
+    [100, 'Medium'],
+    [200, 'Long'],
+];
+
+const TURN_GRACE_HOLDS: [number, string][] = [
+    [250, '0.25 s'],
+    [500, '0.5 s'],
+    [1000, '1 s'],
+    [2000, '2 s'],
+];
+
 const TAP_TO_TURN_HINT = 'A tap on a side third of the screen turns the page.';
 
 const ROTATING_FETCH_HINT =
@@ -408,14 +431,51 @@ function IdentificationSection({ draft, setDraft }: { draft: SettingsDraft; setD
     );
 }
 
+function PrefChoice({
+    label,
+    hint,
+    options,
+    value,
+    onChange,
+}: {
+    label: string;
+    hint: string;
+    options: [number, string][];
+    value: number;
+    onChange: (value: number) => void;
+}) {
+    return (
+        <div className={styles.field}>
+            <span className={styles.label}>{label}</span>
+            <div className={styles.buttonRow} role="group" aria-label={label}>
+                {options.map(([option, text]) => (
+                    <BRButton
+                        key={option}
+                        variant={option === value ? 'classic' : 'secondary'}
+                        text={text}
+                        aria-pressed={option === value}
+                        // Keeps unit symbols as written.
+                        style={{ textTransform: 'none' }}
+                        onClick={() => onChange(option)}
+                    />
+                ))}
+            </div>
+            <p className={styles.hint}>{hint}</p>
+        </div>
+    );
+}
+
 function ReadingSection() {
+    const fitWidth = useUserPrefStore((s) => s.pref.fitWidth);
+    const turnGracePx = useUserPrefStore((s) => s.pref.turnGracePx);
+    const turnGraceHoldMs = useUserPrefStore((s) => s.pref.turnGraceHoldMs);
     const stretchPages = useUserPrefStore((s) => s.pref.stretchPages);
     const tapToTurn = useUserPrefStore((s) => s.pref.tapToTurn);
 
     return (
         <SettingsSection
             title="Reading"
-            description="For horizontal reading modes. Changes apply immediately."
+            description="For horizontal and double page modes. Changes apply immediately."
         >
             <CheckOption
                 text="Stretch pages to fill the screen"
@@ -425,6 +485,33 @@ function ReadingSection() {
                     useUserPrefStore.getState().setPref({ stretchPages: checked })
                 }
             />
+
+            <CheckOption
+                text="Fit double pages to the width of the screen"
+                hint={FIT_WIDTH_HINT}
+                checked={fitWidth}
+                onChange={(checked) => useUserPrefStore.getState().setPref({ fitWidth: checked })}
+            />
+
+            <PrefChoice
+                label="Extra scroll before changing pages"
+                hint={TURN_GRACE_HINT}
+                options={TURN_GRACES}
+                value={turnGracePx}
+                onChange={(value) => useUserPrefStore.getState().setPref({ turnGracePx: value })}
+            />
+
+            {turnGracePx > 0 && (
+                <PrefChoice
+                    label="Return to the edge after"
+                    hint={TURN_GRACE_HOLD_HINT}
+                    options={TURN_GRACE_HOLDS}
+                    value={turnGraceHoldMs}
+                    onChange={(value) =>
+                        useUserPrefStore.getState().setPref({ turnGraceHoldMs: value })
+                    }
+                />
+            )}
 
             <CheckOption
                 text="Tap left or right side to turn the page"

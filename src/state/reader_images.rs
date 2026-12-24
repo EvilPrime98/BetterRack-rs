@@ -19,6 +19,9 @@ use crate::runtime;
 use crate::state::thumbnails::sniff;
 
 const MAX_CONCURRENT: usize = 4;
+/// How far back [`PageImages::measure_back`] looks, and how many pages it loads at once.
+const MEASURE_RADIUS: u32 = 64;
+const MEASURE_BATCH: usize = 4;
 /// Ready images kept on each side of the reading position.
 const KEEP_RADIUS: u32 = 10;
 
@@ -170,6 +173,24 @@ impl PageImages {
         for page in pages {
             if !self.entries.contains_key(&page) {
                 self.fetch(page, cx).detach();
+            }
+        }
+    }
+
+    /// Learn the sizes of the pages before `page`, nearest first, up to the closest one that `stop`
+    /// accepts by its aspect. Call it again whenever a page settles; images that end up far from
+    /// the reading position are evicted but their aspect stays known.
+    pub fn measure_back(&mut self, page: u32, stop: impl Fn(f32) -> bool, cx: &mut Context<Self>) {
+        let mut loading = 0;
+        for p in (page.saturating_sub(MEASURE_RADIUS).max(1)..page).rev() {
+            if self.aspect(p).is_some_and(&stop) || loading >= MEASURE_BATCH {
+                return;
+            }
+            if self.aspect(p).is_none() && !self.entries.contains_key(&p) {
+                self.fetch(p, cx).detach();
+            }
+            if matches!(self.entries.get(&p), Some(PageImg::Loading)) {
+                loading += 1;
             }
         }
     }
