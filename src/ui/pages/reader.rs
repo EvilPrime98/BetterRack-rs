@@ -12,9 +12,9 @@ mod spread;
 
 use gpui::{
     AnyElement, App, Context, DispatchPhase, EventEmitter, FocusHandle, Focusable, HitboxBehavior,
-    InteractiveElement, IntoElement, KeyDownEvent, ListAlignment, ListOffset, ListState,
-    MouseButton, MouseDownEvent, MouseMoveEvent, ObjectFit, ParentElement, Pixels, Point, Render,
-    ScrollDelta, ScrollHandle, ScrollWheelEvent, StatefulInteractiveElement, Styled,
+    ImageSource, InteractiveElement, IntoElement, KeyDownEvent, ListAlignment, ListOffset,
+    ListState, MouseButton, MouseDownEvent, MouseMoveEvent, ObjectFit, ParentElement, Pixels,
+    Point, Render, ScrollDelta, ScrollHandle, ScrollWheelEvent, StatefulInteractiveElement, Styled,
     StyledImage as _, Task, Window, WindowControlArea, canvas, div, img, list, point, prelude::*,
     px, relative, rgb, rgba,
 };
@@ -100,6 +100,11 @@ pub fn horizontal_page_size(
         (viewer_h / aspect, viewer_h)
     };
     (w * zoom, h * zoom)
+}
+
+pub fn floor_to_device_px(length: f32, scale: f32) -> f32 {
+    // The margin keeps a length that is already whole from losing a pixel to float error.
+    (length * scale + 0.01).floor() / scale
 }
 
 /// Pages (1-based, inclusive) to warm around `saved`.
@@ -265,7 +270,7 @@ impl ReaderPage {
         cx: &mut Context<Self>,
     ) -> Self {
         let client = stores.comics.read(cx).client.clone();
-        let images = cx.new(|_| PageImages::new(source.clone(), client));
+        let images = cx.new(|cx| PageImages::new(source.clone(), client, cx));
         cx.observe(&images, |this, images, cx| {
             // A page's real size is known: its list item must be measured again.
             let sized = images.update(cx, |s, _| s.take_newly_sized());
@@ -521,7 +526,7 @@ impl ReaderPage {
                 Ok(p) if !p.pages.is_empty() => {
                     let total = p.pages.len() as u32;
                     let bookmarks = fetch_bookmarks(client, uid).await;
-                    cx.update(|cx| images.update(cx, |s, _| s.reset()));
+                    cx.update(|cx| images.update(cx, |s, cx| s.reset(cx)));
                     this.update(cx, |t, cx| {
                         t.apply_pages(total, page.min(total), bookmarks, cx)
                     })
@@ -604,11 +609,47 @@ impl ReaderPage {
             return None;
         }
         let page = self.list()?.logical_scroll_top().item_ix as u32 + 1;
+        Some(self.spread_of(page, cx))
+    }
+
+    fn spread_of(&self, page: u32, cx: &App) -> Spread {
         let total = self.total();
         let images = self.images.read(cx);
-        Some(spread_at(page.min(total), total, |p| {
+        spread_at(page.min(total), total, |p| {
             images.aspect(p).is_some_and(is_wide)
-        }))
+        })
+    }
+
+    fn book(&self, spread: Spread, zoom: f32, scale: f32, cx: &App) -> Book {
+        let images = self.images.read(cx);
+        Book::new(
+            spread,
+            |p| images.aspect(p).unwrap_or(DEFAULT_ASPECT),
+            self.stores.prefs.read(cx).prefs.fit_width,
+            zoom,
+            self.viewer_w,
+            self.viewer_h,
+        )
+        .snapped(scale)
+    }
+
+    fn page_size(&self, page: u32, zoom: f32, scale: f32, cx: &App) -> Option<(f32, f32)> {
+        let aspect = self.images.read(cx).aspect(page).unwrap_or(DEFAULT_ASPECT);
+        let (w, h) = match self.mode {
+            ReadingMode::DoublePage => {
+                let spread = self.spread_of(page, cx);
+                return self.book(spread, zoom, scale, cx).image_size(page);
+            }
+            ReadingMode::Vertical => {
+                let w = floor_to_device_px(page_width(zoom, self.viewer_w), scale);
+                (w, w * aspect)
+            }
+            ReadingMode::Horizontal | ReadingMode::HorizontalRtl => {
+                let stretch = self.stores.prefs.read(cx).prefs.stretch_pages;
+                horizontal_page_size(aspect, zoom, self.viewer_w, self.viewer_h, stretch)
+            }
+        };
+        Some((floor_to_device_px(w, scale), floor_to_device_px(h, scale)))
     }
 
     /// Paged modes: the page a turn leads to, unless the comic ends there.
@@ -1348,13 +1389,10 @@ fn page_frame(ix: usize, w: f32, h: f32, images: &gpui::Entity<PageImages>, cx: 
         .w(px(w))
         .h(px(h))
         .bg(theme::bg_panel());
+    if let Some(picture) = store.picture(page) {
+        return frame.child(img(picture).w(px(w)).h(px(h)).object_fit(ObjectFit::Fill));
+    }
     match store.get(page) {
-        Some(PageImg::Ready(image)) => frame.child(
-            img(image.clone())
-                .w(px(w))
-                .h(px(h))
-                .object_fit(ObjectFit::Fill),
-        ),
         Some(PageImg::Failed) => {
             let images = images.clone();
             frame
@@ -1384,9 +1422,15 @@ fn page_frame(ix: usize, w: f32, h: f32, images: &gpui::Entity<PageImages>, cx: 
     }
 }
 
-fn page_item(ix: usize, page_w: f32, images: &gpui::Entity<PageImages>, cx: &App) -> AnyElement {
+fn page_item(
+    ix: usize,
+    page_w: f32,
+    scale: f32,
+    images: &gpui::Entity<PageImages>,
+    cx: &App,
+) -> AnyElement {
     let aspect = images.read(cx).aspect(ix as u32 + 1);
-    let h = page_w * aspect.unwrap_or(DEFAULT_ASPECT);
+    let h = floor_to_device_px(page_w * aspect.unwrap_or(DEFAULT_ASPECT), scale);
     div()
         .w_full()
         .flex()
@@ -1417,7 +1461,8 @@ impl Render for ReaderPage {
         let horizontal = mode != ReadingMode::Vertical;
         // Re-clamp on resize without touching the saved preference.
         let zoom = self.zoom.clamp(ZOOM_MIN, self.zoom_limit());
-        let page_w = page_width(zoom, self.viewer_w);
+        let scale = window.scale_factor();
+        let page_w = floor_to_device_px(page_width(zoom, self.viewer_w), scale);
 
         let mut viewer = None;
         let ready = match &self.load {
@@ -1481,16 +1526,27 @@ impl Render for ReaderPage {
                 }
             });
 
+            // What is on screen first, then what comes before it.
+            let sizes: Vec<_> = (first..=hi)
+                .chain(lo..first)
+                .filter_map(|p| Some((p, self.page_size(p, zoom, scale, cx)?)))
+                .collect();
+            self.images.update(cx, |s, cx| {
+                for (page, (w, h)) in sizes {
+                    let device = |length: f32| (length * scale).round() as u32;
+                    s.fit(page, (device(w), device(h)), cx);
+                }
+            });
+
             let images = self.images.clone();
             let me = cx.entity();
             let content = if let Some(spread) = spread {
-                // Decode the neighbours now, so a turning leaf is never blank.
+                // Decode animated neighbours now, so a turning leaf is never blank. `fit` has done
+                // the same for the others.
                 for page in lo..=hi {
-                    let image = match images.read(cx).get(page) {
-                        Some(PageImg::Ready(image)) => image.clone(),
-                        _ => continue,
-                    };
-                    image.use_render_image(window, cx);
+                    if let Some(ImageSource::Image(image)) = images.read(cx).picture(page) {
+                        image.use_render_image(window, cx);
+                    }
                 }
                 let turn = self
                     .turn
@@ -1500,31 +1556,16 @@ impl Render for ReaderPage {
                 } else {
                     self.turn = None;
                 }
-                let fit_width = self.stores.prefs.read(cx).prefs.fit_width;
-                let store = images.read(cx);
-                let book = |spread| {
-                    let aspect = |p| store.aspect(p).unwrap_or(DEFAULT_ASPECT);
-                    Book::new(
-                        spread,
-                        aspect,
-                        fit_width,
-                        zoom,
-                        self.viewer_w,
-                        self.viewer_h,
-                    )
-                };
+                let book = |spread| self.book(spread, zoom, scale, cx);
                 let turn = turn.map(|(t, progress)| (book(t.from), t.forward, progress));
                 let view = book_view(&book(spread), turn, &images, cx);
                 self.paged_content(view, cx)
             } else if horizontal {
-                let aspect = images.read(cx).aspect(page).unwrap_or(DEFAULT_ASPECT);
-                let stretch = self.stores.prefs.read(cx).prefs.stretch_pages;
-                let (w, h) =
-                    horizontal_page_size(aspect, zoom, self.viewer_w, self.viewer_h, stretch);
+                let (w, h) = self.page_size(page, zoom, scale, cx).unwrap_or_default();
                 self.paged_content(page_frame(current_ix, w, h, &images, cx), cx)
             } else {
                 list(list_state, move |ix, _, cx| {
-                    page_item(ix, page_w, &images, cx)
+                    page_item(ix, page_w, scale, &images, cx)
                 })
                 .size_full()
                 .into_any_element()
