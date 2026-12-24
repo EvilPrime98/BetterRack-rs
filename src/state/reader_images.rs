@@ -4,14 +4,18 @@
 //! header only (so layout can reserve the right height before GPUI decodes anything), and ready
 //! images far from the reading position are evicted to keep memory bounded. Aspect ratios outlive
 //! the images so page heights stay stable after eviction.
+//!
+//! GPUI draws textures without mipmaps, so a scan shrunk by more than about half turns jagged.
+//! [`PageImages::fit`] therefore resizes each page to the pixels it covers on screen.
 
 use std::collections::HashMap;
 use std::ops::RangeInclusive;
 use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
+use std::time::Duration;
 
 use br_core::archive::Archives;
-use gpui::{Context, Image, ImageSource, Task};
+use gpui::{App, Context, Image, ImageFormat, ImageSource, RenderImage, Task};
 use tokio::sync::Semaphore;
 
 use crate::api::ApiClient;
@@ -24,6 +28,7 @@ const MEASURE_RADIUS: u32 = 64;
 const MEASURE_BATCH: usize = 4;
 /// Ready images kept on each side of the reading position.
 const KEEP_RADIUS: u32 = 10;
+const REFIT_DEBOUNCE: Duration = Duration::from_millis(150);
 
 fn permits() -> &'static Arc<Semaphore> {
     static S: OnceLock<Arc<Semaphore>> = OnceLock::new();
@@ -98,13 +103,22 @@ enum Backend {
     Local(Arc<LocalArchive>),
 }
 
+struct Fitted {
+    target: (u32, u32),
+    /// Has the previous size until the resize to `target` is done.
+    image: Option<Arc<RenderImage>>,
+    /// Replacing it cancels the resize.
+    _task: Task<()>,
+}
+
 pub struct PageImages {
     source: ReaderSource,
     client: Option<ApiClient>,
     local: Option<Arc<LocalArchive>>,
     entries: HashMap<u32, PageImg>,
-    /// height / width, by 1-based page.
-    aspects: HashMap<u32, f32>,
+    fitted: HashMap<u32, Fitted>,
+    /// (width, height) of the scan, by 1-based page.
+    sizes: HashMap<u32, (u32, u32)>,
     /// Pages whose aspect became known (or changed) since the view last looked.
     newly_sized: Vec<u32>,
     center: u32,
@@ -119,14 +133,47 @@ fn dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
         .ok()
 }
 
+/// Enlarging is left to the GPU.
+fn fit_size(source: (u32, u32), target: (u32, u32)) -> (u32, u32) {
+    if target.0 >= source.0 || target.1 >= source.1 {
+        source
+    } else {
+        (target.0.max(1), target.1.max(1))
+    }
+}
+
+/// Blocking: decode `bytes` at `size`, in the BGRA order GPUI expects.
+fn decode_at(bytes: &[u8], size: (u32, u32)) -> Option<RenderImage> {
+    use image::ImageDecoder as _;
+    let mut decoder = image::ImageReader::new(std::io::Cursor::new(bytes))
+        .with_guessed_format()
+        .ok()?
+        .into_decoder()
+        .ok()?;
+    let orientation = decoder.orientation().ok()?;
+    let mut page = image::DynamicImage::from_decoder(decoder).ok()?;
+    page.apply_orientation(orientation);
+    if (page.width(), page.height()) != size {
+        page = page.resize_exact(size.0, size.1, image::imageops::FilterType::CatmullRom);
+    }
+    let mut data = page.into_rgba8();
+    for pixel in data.chunks_exact_mut(4) {
+        pixel.swap(0, 2);
+    }
+    Some(RenderImage::new(vec![image::Frame::new(data)]))
+}
+
 impl PageImages {
-    pub fn new(source: ReaderSource, client: Option<ApiClient>) -> Self {
+    pub fn new(source: ReaderSource, client: Option<ApiClient>, cx: &mut Context<Self>) -> Self {
+        // GPUI keeps the texture of a `RenderImage` until it is told to drop it.
+        cx.on_release(|this, cx| this.drop_all_fitted(cx)).detach();
         Self {
             source,
             client,
             local: None,
             entries: HashMap::new(),
-            aspects: HashMap::new(),
+            fitted: HashMap::new(),
+            sizes: HashMap::new(),
             newly_sized: Vec::new(),
             center: 1,
         }
@@ -152,7 +199,79 @@ impl PageImages {
 
     /// height / width, once the page has been seen.
     pub fn aspect(&self, page: u32) -> Option<f32> {
-        self.aspects.get(&page).copied()
+        let (w, h) = *self.sizes.get(&page)?;
+        Some(h as f32 / w as f32)
+    }
+
+    pub fn picture(&self, page: u32) -> Option<ImageSource> {
+        match self.entries.get(&page)? {
+            // Resizing would lose the animation.
+            PageImg::Ready(image) if image.format == ImageFormat::Gif => Some(image.clone().into()),
+            _ => Some(self.fitted.get(&page)?.image.clone()?.into()),
+        }
+    }
+
+    /// `target` is in device pixels. Idempotent and cheap, so the view calls it on every render.
+    pub fn fit(&mut self, page: u32, target: (u32, u32), cx: &mut Context<Self>) {
+        let (Some(PageImg::Ready(image)), Some(source)) =
+            (self.entries.get(&page), self.sizes.get(&page))
+        else {
+            return;
+        };
+        let target = fit_size(*source, target);
+        if image.format == ImageFormat::Gif
+            || self.fitted.get(&page).is_some_and(|f| f.target == target)
+        {
+            return;
+        }
+        let image = image.clone();
+        let previous = self.fitted.remove(&page);
+        let delay = previous.is_some().then_some(REFIT_DEBOUNCE);
+        let task = cx.spawn(async move |this, cx| {
+            if let Some(delay) = delay {
+                cx.background_executor().timer(delay).await;
+            }
+            let resized = cx
+                .background_executor()
+                .spawn(async move { decode_at(&image.bytes, target) })
+                .await;
+            this.update(cx, |s, cx| {
+                if let Some(resized) = resized {
+                    let old = s
+                        .fitted
+                        .get_mut(&page)
+                        .and_then(|f| f.image.replace(Arc::new(resized)));
+                    if let Some(old) = old {
+                        cx.drop_image(old, None);
+                    }
+                } else {
+                    s.entries.insert(page, PageImg::Failed);
+                    s.drop_fitted(page, cx);
+                }
+                cx.notify();
+            })
+            .ok();
+        });
+        self.fitted.insert(
+            page,
+            Fitted {
+                target,
+                image: previous.and_then(|f| f.image),
+                _task: task,
+            },
+        );
+    }
+
+    fn drop_fitted(&mut self, page: u32, cx: &mut App) {
+        if let Some(image) = self.fitted.remove(&page).and_then(|f| f.image) {
+            cx.drop_image(image, None);
+        }
+    }
+
+    fn drop_all_fitted(&mut self, cx: &mut App) {
+        for image in self.fitted.drain().filter_map(|(_, f)| f.image) {
+            cx.drop_image(image, None);
+        }
     }
 
     pub fn take_newly_sized(&mut self) -> Vec<u32> {
@@ -160,10 +279,12 @@ impl PageImages {
     }
 
     /// Forget everything (after a re-scan the archive may have changed).
-    pub fn reset(&mut self) {
+    pub fn reset(&mut self, cx: &mut Context<Self>) {
         self.entries.clear();
-        self.aspects.clear();
+        self.drop_all_fitted(cx);
+        self.sizes.clear();
         self.newly_sized.clear();
+        cx.notify();
     }
 
     /// Start loading every page in `pages` nobody has asked for yet. Idempotent and cheap, so the
@@ -240,8 +361,7 @@ impl PageImages {
             this.update(cx, |s, cx| {
                 match loaded {
                     Some((format, bytes, w, h)) if w > 0 => {
-                        let aspect = h as f32 / w as f32;
-                        if s.aspects.insert(page, aspect) != Some(aspect) {
+                        if s.sizes.insert(page, (w, h)) != Some((w, h)) {
                             s.newly_sized.push(page);
                         }
                         s.entries.insert(
@@ -273,6 +393,33 @@ impl PageImages {
             if let Some(PageImg::Ready(image)) = self.entries.remove(&page) {
                 ImageSource::Image(image).remove_asset(cx);
             }
+            self.drop_fitted(page, cx);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pages_are_only_ever_shrunk() {
+        assert_eq!(fit_size((2000, 3000), (600, 900)), (600, 900));
+        assert_eq!(fit_size((2000, 3000), (2400, 3600)), (2000, 3000));
+        assert_eq!(fit_size((2000, 3000), (2000, 2999)), (2000, 3000));
+        assert_eq!(fit_size((2000, 3000), (0, 0)), (1, 1));
+    }
+
+    #[test]
+    fn pages_decode_to_bgra_at_the_requested_size() {
+        let mut png = std::io::Cursor::new(Vec::new());
+        image::RgbImage::from_pixel(40, 60, image::Rgb([200, 100, 50]))
+            .write_to(&mut png, image::ImageFormat::Png)
+            .unwrap();
+        let page = decode_at(png.get_ref(), (10, 15)).unwrap();
+        let bytes = page.as_bytes(0).unwrap();
+        assert_eq!(bytes.len(), 10 * 15 * 4);
+        assert_eq!(bytes[..4], [50, 100, 200, 255]);
+        assert!(decode_at(b"not an image", (10, 15)).is_none());
     }
 }

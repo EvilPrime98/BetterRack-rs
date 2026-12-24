@@ -11,7 +11,7 @@ use gpui::{
     px, rgba,
 };
 
-use super::page_frame;
+use super::{floor_to_device_px, page_frame};
 use crate::state::reader_images::PageImages;
 
 const TURN_DURATION: Duration = Duration::from_millis(420);
@@ -94,6 +94,27 @@ impl Book {
             right: (!alone || first == 1).then(|| leaf(last, r)),
             h,
         }
+    }
+
+    /// The book in whole device pixels, so its pages are drawn without being resampled.
+    pub fn snapped(self, scale: f32) -> Self {
+        let leaf = |l: Leaf| Leaf {
+            w: floor_to_device_px(l.w, scale),
+            ..l
+        };
+        Self {
+            left: self.left.map(leaf),
+            right: self.right.map(leaf),
+            h: floor_to_device_px(self.h, scale),
+        }
+    }
+
+    pub fn image_size(&self, page: u32) -> Option<(f32, f32)> {
+        let leaf = [self.left, self.right]
+            .into_iter()
+            .flatten()
+            .find(|l| l.page == page)?;
+        Some((if leaf.half { leaf.w * 2.0 } else { leaf.w }, self.h))
     }
 
     fn widths(&self) -> (f32, f32) {
@@ -311,5 +332,10 @@ mod tests {
         assert_eq!(book((4, 4), 0.75, 1600.0).widths(), (600.0, 600.0));
         let fitted = Book::new((2, 3), |_| 1.5, true, 1.0, 1600.0, 900.0);
         assert_eq!((fitted.widths(), fitted.h), ((800.0, 800.0), 1200.0));
+        assert_eq!(open.image_size(3), Some((600.0, 900.0)));
+        assert_eq!(open.image_size(4), None);
+        // Both leaves of a wide page show the same image.
+        let wide = book((4, 4), 0.75, 1600.0);
+        assert_eq!(wide.image_size(4), Some((1200.0, 900.0)));
     }
 }
