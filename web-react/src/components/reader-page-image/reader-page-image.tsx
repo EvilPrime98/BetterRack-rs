@@ -1,8 +1,7 @@
 import { memo, useLayoutEffect, useRef, useState } from 'react';
 import styles from '../../pages/reader.page.module.css';
 import { ImageGen } from '../image-generic/image-generic';
-import { API_URL } from '../../services/library.service';
-import { withAuthQuery } from '../../services/server-config.service';
+import { pageSrc } from '../../utils/reader.page.utils';
 import { useUserPrefStore } from '../../stores/userPref.store';
 
 const MAX_SNAP_OVERFLOW = 1.2;
@@ -63,7 +62,7 @@ export const ImageElement = memo(function ImageElement({
         >
             {active ? (
                 <ImageGen
-                    src={withAuthQuery(`${API_URL}/read/${uid}/pages/${ind}`)}
+                    src={pageSrc(uid, ind)}
                     alt={`${uid} — page ${ind} of ${total}`}
                     loading="eager"
                     onLoad={(e) => {

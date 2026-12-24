@@ -2,6 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import type { RefObject } from 'react';
 import { useUserPrefStore } from '../stores/userPref.store';
 import { tapZone } from '../lib/reader-keys';
+import { pagedScroller } from '../lib/paged';
 
 const MIN_ZOOM = 0.5;
 const MAX_ZOOM = 3;
@@ -20,6 +21,7 @@ const clampZoom = (value: number, maxZoom: number) =>
 export function useReaderZoom(
     pageRef: RefObject<HTMLElement | null>,
     viewerRef: RefObject<HTMLElement | null>,
+    readingMode: string,
 ) {
     const [initialZoom] = useState(() => useUserPrefStore.getState().getPref('zoom'));
     const zoomRef = useRef(initialZoom);
@@ -32,11 +34,9 @@ export function useReaderZoom(
         if (!$viewer) return;
         const $scroller = pageRef.current;
         const $activePage =
-            $scroller?.dataset.mode === 'horizontal' && $scroller.clientWidth > 0
-                ? ($viewer.children[
-                      Math.round(Math.abs($scroller.scrollLeft) / $scroller.clientWidth)
-                  ] as HTMLElement | undefined)
-                : undefined;
+            $scroller && $scroller.dataset.mode !== 'vertical' && $scroller.clientWidth > 0
+                ? pagedScroller($scroller)
+                : null;
         const $target = $activePage ?? $scroller;
         const sign = $scroller?.dataset.rtl === undefined ? 1 : -1;
         const oldHeight = $target?.scrollHeight ?? 0;
@@ -87,7 +87,9 @@ export function useReaderZoom(
     }, [viewerRef]);
 
     const currentMaxZoom = useCallback(() => {
-        const width = pageRef.current?.clientWidth ?? 0;
+        // Paged modes zoom relative to a page that already fits.
+        if (pageRef.current?.dataset.mode !== 'vertical') return MAX_ZOOM;
+        const width = pageRef.current.clientWidth;
         return width > 0 ? maxZoomFor(width) : MAX_ZOOM;
     }, [pageRef]);
 
@@ -154,7 +156,7 @@ export function useReaderZoom(
         fitZoom();
         window.addEventListener('resize', fitZoom);
         return () => window.removeEventListener('resize', fitZoom);
-    }, [currentMaxZoom, applyZoom, schedulePersistZoom]);
+    }, [currentMaxZoom, applyZoom, schedulePersistZoom, readingMode]);
 
     useEffect(() => {
         const $page = pageRef.current;
@@ -208,7 +210,7 @@ export function useReaderZoom(
             settle();
             const turnsPage =
                 useUserPrefStore.getState().getPref('tapToTurn') &&
-                $page.dataset.mode === 'horizontal' &&
+                $page.dataset.mode !== 'vertical' &&
                 tapZone(e.clientX, window.innerWidth) !== 0;
             if (tracked && e.pointerType === 'touch' && !usedTwoPointers && !turnsPage) {
                 const now = Date.now();

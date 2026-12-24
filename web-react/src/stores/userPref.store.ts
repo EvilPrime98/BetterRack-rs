@@ -1,7 +1,7 @@
 import { create } from 'zustand';
 import type { TComicsTypes, TFilterOptions } from '../library.types';
 
-export type TReadingMode = 'vertical' | 'horizontal' | 'horizontal-rtl';
+export type TReadingMode = 'vertical' | 'horizontal' | 'horizontal-rtl' | 'double-page';
 
 export interface IUserPref {
     filter: TFilterOptions;
@@ -11,6 +11,12 @@ export interface IUserPref {
     zoom: number;
     readingMode: TReadingMode;
     stretchPages: boolean;
+    /** Double-page mode: size the spread to the width of the screen instead of showing all of it. */
+    fitWidth: boolean;
+    /** Paged modes: extra pixels to scroll past the edge of a page before it turns. */
+    turnGracePx: number;
+    /** How long the wheel rests, in milliseconds, before the page springs back to its edge. */
+    turnGraceHoldMs: number;
     tapToTurn: boolean;
 }
 
@@ -30,6 +36,9 @@ const DEFAULT_PREF: IUserPref = {
     zoom: 1,
     readingMode: 'vertical',
     stretchPages: false,
+    fitWidth: false,
+    turnGracePx: 100,
+    turnGraceHoldMs: 500,
     tapToTurn: true,
 };
 

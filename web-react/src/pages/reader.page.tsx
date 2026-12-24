@@ -20,6 +20,10 @@ import type { TReadingMode } from '@/stores/userPref.store';
 import { useReaderKeys } from '@/hooks/useReaderKeys';
 import { useSettledValue } from '@/hooks/useSettledValue';
 import { tapZone } from '@/lib/reader-keys';
+import { pagedScroller, stripPage } from '@/lib/paged';
+import { ReaderBook } from '@/components/reader-book/reader-book';
+import { useSpread } from '@/hooks/useSpread';
+import { usePagedInput } from '@/hooks/usePagedInput';
 
 const ACTIVE_PAGE_SETTLE_MS = 150;
 
@@ -35,7 +39,14 @@ export function ReaderPage() {
     const viewerRef = useRef<HTMLButtonElement>(null);
     const pageRef = useRef<HTMLElement>(null);
 
-    const { currentPage, isReady, goToPage } = useReaderPageTracking(uid, pages, viewerRef);
+    const readingMode = useUserPrefStore((s) => s.pref.readingMode);
+    const isBook = readingMode === 'double-page';
+    const fitWidth = useUserPrefStore((s) => s.pref.fitWidth);
+
+    const { currentPage, isReady, goToPage } = useReaderPageTracking(uid, pages, viewerRef, isBook);
+    const { spread, ratio } = useSpread(uid, pages.length, currentPage, isBook);
+    // A spread counts as its last page, so that the final one finishes the comic.
+    const shownPage = isBook ? spread[1] : currentPage;
     const activePage = useSettledValue(isReady ? currentPage : null, ACTIVE_PAGE_SETTLE_MS);
 
     const onPageRatio = useCallback((ratio: number) => {
@@ -44,20 +55,50 @@ export function ReaderPage() {
             $viewer.style.setProperty('--page-ratio', String(ratio));
         }
     }, []);
-    const { onWheel, zoomReset } = useReaderZoom(pageRef, viewerRef);
-    useReaderProgress(uid, pages, currentPage);
+    const { onWheel, zoomReset } = useReaderZoom(pageRef, viewerRef, readingMode);
+    useReaderProgress(uid, pages, shownPage);
 
-    useReaderKeys({ pageRef });
-
-    const readingMode = useUserPrefStore((s) => s.pref.readingMode);
-    const isHorizontal = readingMode !== 'vertical';
+    const isHorizontal = readingMode === 'horizontal' || readingMode === 'horizontal-rtl';
+    const isPaged = readingMode !== 'vertical';
     const isRtl = readingMode === 'horizontal-rtl';
     const tapToTurn = useUserPrefStore((s) => s.pref.tapToTurn);
-    const sidesTurnPages = isHorizontal && tapToTurn;
+    const sidesTurnPages = isPaged && tapToTurn;
 
     const onReadingModeChange = useCallback((mode: TReadingMode) => {
         useUserPrefStore.getState().setPref({ readingMode: mode });
     }, []);
+
+    const [first, last] = spread;
+    const turnPage = useCallback(
+        (forward: boolean) => {
+            const $section = pageRef.current;
+            if (!$section) return false;
+            let target = forward ? last + 1 : first - 1;
+            if (!isBook) target = stripPage($section) + (forward ? 1 : -1);
+            if (target < 1 || target > pages.length) return false;
+            goToPage(target);
+            // Land at the start of the page, or at its end when paging back.
+            const $scroller = pagedScroller($section);
+            $scroller?.scrollTo({ top: forward ? 0 : $scroller.scrollHeight, left: 0 });
+            return true;
+        },
+        [isBook, first, last, pages.length, goToPage],
+    );
+    const goToEdge = useCallback(
+        (edge: 'start' | 'end') => goToPage(edge === 'start' ? 1 : pages.length),
+        [goToPage, pages.length],
+    );
+    useReaderKeys({ pageRef, isBook, turnPage, goToEdge });
+    const dragged = usePagedInput({ pageRef, enabled: isPaged, isRtl, turnPage });
+
+    const onFitWidthChange = useCallback(
+        (fit: boolean) => {
+            useUserPrefStore.getState().setPref({ fitWidth: fit });
+            zoomReset();
+            viewerRef.current?.scrollTo({ top: 0, left: 0 });
+        },
+        [zoomReset],
+    );
 
     const alignCurrentPage = useEffectEvent((block: ScrollLogicalPosition) => {
         goToPage(currentPage, block);
@@ -73,21 +114,6 @@ export function ReaderPage() {
         return () => window.removeEventListener('resize', realign);
     }, [isHorizontal]);
 
-    const onPageWheel = useCallback(
-        (e: React.WheelEvent) => {
-            onWheel(e);
-            if (!isHorizontal || e.ctrlKey || Math.abs(e.deltaY) <= Math.abs(e.deltaX)) return;
-            const $figure = (e.target as HTMLElement).closest('figure');
-            if (!$figure) return;
-            const canScrollY =
-                e.deltaY < 0
-                    ? $figure.scrollTop > 0
-                    : $figure.scrollTop + $figure.clientHeight < $figure.scrollHeight - 1;
-            if (!canScrollY) pageRef.current?.scrollBy({ left: isRtl ? -e.deltaY : e.deltaY });
-        },
-        [onWheel, isHorizontal, isRtl],
-    );
-
     const [isHeaderVisible, setIsHeaderVisible] = useState(true);
 
     const toggleHeader = useCallback(() => {
@@ -100,12 +126,10 @@ export function ReaderPage() {
             : 0;
 
     const onPageClick = (e: React.MouseEvent) => {
+        if (dragged.current) return;
         const side = sideTapped(e);
         if (side === 0) return toggleHeader();
-        const $strip = pageRef.current!;
-        const shown = Math.round(Math.abs($strip.scrollLeft) / $strip.clientWidth) + 1;
-        const target = shown + (isRtl ? -side : side);
-        if (target >= 1 && target <= pages.length) goToPage(target);
+        turnPage((isRtl ? -side : side) > 0);
     };
 
     const onPageDoubleClick = (e: React.MouseEvent) => {
@@ -125,20 +149,20 @@ export function ReaderPage() {
     if (!uid) return null;
 
     const numPages = pages.length;
-    const next = numPages > 0 && currentPage === numPages;
+    const next = numPages > 0 && shownPage === numPages;
 
     return (
         <section
             className={styles.page}
-            data-mode={isHorizontal ? 'horizontal' : 'vertical'}
+            data-mode={isBook ? 'book' : isHorizontal ? 'horizontal' : 'vertical'}
             data-rtl={isRtl ? '' : undefined}
-            onWheel={onPageWheel}
+            onWheel={onWheel}
             ref={pageRef}
         >
             <div className={`${styles.headerOverlay} ${isHeaderVisible ? '' : styles.hidden}`}>
                 <ReaderPageHeader
                     title={title}
-                    currentPage={currentPage}
+                    currentPage={shownPage}
                     totalPages={pages.length}
                     bookmarks={bookmarks}
                     isRefreshing={isRefreshing}
@@ -148,8 +172,10 @@ export function ReaderPage() {
                     goBack={goBack}
                     onRefresh={refreshComic}
                     onZoomReset={zoomReset}
+                    fitWidth={fitWidth}
+                    onFitWidthChange={onFitWidthChange}
                 />
-                <ReaderPageProgressBar currentPage={currentPage} totalPages={pages.length} />
+                <ReaderPageProgressBar currentPage={shownPage} totalPages={pages.length} />
             </div>
 
             <div className={styles.state} style={{ display: isLoading ? undefined : 'none' }}>
@@ -164,12 +190,22 @@ export function ReaderPage() {
             <button
                 className={styles.viewer}
                 ref={viewerRef}
+                data-viewer
                 type="button"
                 aria-label="Toggle reader header"
                 onClick={onPageClick}
                 onDoubleClick={onPageDoubleClick}
             >
-                {Array.from({ length: numPages }, (_, i) => i + 1).map((i) => (
+                {isBook && isReady ? (
+                    <ReaderBook
+                        key={uid}
+                        uid={uid}
+                        spread={spread}
+                        ratio={ratio}
+                        fitWidth={fitWidth}
+                    />
+                ) : null}
+                {Array.from({ length: isBook ? 0 : numPages }, (_, i) => i + 1).map((i) => (
                     <ImageElement
                         key={i}
                         uid={uid}

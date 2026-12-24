@@ -11,6 +11,8 @@ import { bookmarksInFolder, folderDir, mergeBookmarks, onlyNewComic, postKey } f
 import { keywordFromTitle, matches } from './pull-list';
 import { dayStart, parseDay, rangeLabel, weekStart } from './week';
 import { getWindowRange } from './page-window';
+import { bookLayout, spreadAt } from './spread';
+import type { TSpread } from './spread';
 
 const item = (uid: string, writers: string[], did = false) =>
     ({ uid, did, name: uid, comic: { credits: { writers } } }) as unknown as ILibraryResponseItem;
@@ -311,5 +313,45 @@ describe('tap zones', () => {
             -1, -1, 0, 0, 0, 1,
         ]);
         expect(tapZone(10, 0)).toBe(0);
+    });
+});
+
+describe('double page spreads', () => {
+    const spreads = (total: number, wide: number[] = []) => {
+        const out: TSpread[] = [];
+        for (let page = 1; page <= total; page = out[out.length - 1][1] + 1) {
+            out.push(spreadAt(page, total, (p) => wide.includes(p)));
+        }
+        return out;
+    };
+
+    it('leaves the cover alone and pairs the rest', () => {
+        expect(spreads(1)).toEqual([[1, 1]]);
+        expect(spreads(4)).toEqual([
+            [1, 1],
+            [2, 3],
+            [4, 4],
+        ]);
+        expect(spreadAt(5, 5, () => false)).toEqual([4, 5]);
+    });
+
+    it('restarts the pairing after a wide page', () => {
+        expect(spreads(6, [4])).toEqual([
+            [1, 1],
+            [2, 3],
+            [4, 4],
+            [5, 6],
+        ]);
+        expect(spreads(3, [1])).toEqual([
+            [1, 1],
+            [2, 3],
+        ]);
+    });
+
+    it('keeps the size of the book when it is closed', () => {
+        const cover = bookLayout([1, 1], () => 0.5);
+        expect([cover.span, cover.left, cover.right?.page]).toEqual([1, null, 1]);
+        const wide = bookLayout([4, 4], () => 1.5);
+        expect([wide.span, wide.left?.half, wide.right?.page]).toEqual([1.5, true, 4]);
     });
 });
