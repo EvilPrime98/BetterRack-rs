@@ -63,7 +63,10 @@ fn downloaded_comic<V: gpui::EventEmitter<Navigate> + 'static>(
                     .absolute()
                     .top(px(PAD_COVER + 6.0))
                     .left(px(cover_left + 6.0))
-                    .child(pull_button(post, stores, cx)),
+                    .flex()
+                    .gap(px(5.0))
+                    .child(pull_button(post, stores, cx))
+                    .child(download_more_button(post, stores, cx)),
             )
             .into_any_element(),
     )
@@ -77,6 +80,25 @@ fn pull_button(post: &StorePost, stores: &Stores, cx: &gpui::App) -> impl IntoEl
     action_button(id, Icon::Pin, followed, move |cx| {
         follow_series(&stores, &title, cx)
     })
+}
+
+/// A post can offer several files, and how many is only known once its links are fetched, so a
+/// downloaded post always keeps a way back to the link picker.
+fn download_more_button(post: &StorePost, stores: &Stores, cx: &gpui::App) -> impl IntoElement {
+    let key = post_key(post);
+    let (glyph, active) = match stores.store.read(cx).card(&key) {
+        CardState::Idle => (Icon::Download, false),
+        CardState::LinksLoading => (Icon::Download, true),
+        CardState::Error(_) => (Icon::Refresh, true),
+    };
+    let post = post.clone();
+    let stores = stores.clone();
+    action_button(
+        format!("store-more-{key}").into(),
+        glyph,
+        active,
+        move |cx| stores.store.update(cx, |s, cx| s.download(&post, cx)),
+    )
 }
 
 pub fn store_card<V: gpui::EventEmitter<Navigate> + 'static>(
