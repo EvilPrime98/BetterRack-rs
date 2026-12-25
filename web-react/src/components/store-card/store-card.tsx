@@ -2,18 +2,15 @@ import { useEffect, useRef, useState, type SyntheticEvent } from 'react';
 import styles from './store-card.module.css';
 import { ImageGen } from '@/components/image-generic/image-generic';
 import { NO_IMAGE_URL } from '@/data';
-import { useDownloadDirModalContext } from '@/context/DownloadDirModalContext.hooks';
-import { useLinkPickerModalContext } from '@/context/LinkPickerModalContext.hooks';
-import { getComicLinks, startDownloadJob } from '@/services/store.service';
-import { toast } from '@/services/toast.service';
-import { STRAT, type IStoreLink, type IStorePost, type TCardState } from '@/store.types';
+import type { IStorePost, TCardState } from '@/store.types';
 import { BRButton } from '@/components/br-button/br-button';
-import { DOWNLOAD_TRACKER } from '@/services/download-guard.service';
 import { BookmarkIcon } from '@/icons/bookmark.icon';
+import { DownloadIcon } from '@/icons/download.icon';
 import { useBookmarksStore } from '@/stores/bookmarks.store';
 import { usePullListStore } from '@/stores/pullList.store';
 import { useDownloadedStore } from '@/stores/downloaded.store';
 import { useBookmarkActions } from '@/hooks/useBookmarkActions';
+import { useStoreDownload } from '@/hooks/useStoreDownload';
 import { postKey } from '@/lib/bookmarks';
 import { matches } from '@/lib/pull-list';
 import { ComicCard } from '@/components/comic-card/comic-card';
@@ -26,7 +23,39 @@ export function StoreCard({ item }: { item: IStorePost }) {
     const entry = useLibraryStore((s) => (path ? findEntryByPath(s.groups, path) : undefined));
 
     if (!entry) return <PlainStoreCard item={item} />;
-    return <ComicCard item={entry} forceCover coverOverlay={<PullButton title={item.title} />} />;
+    return (
+        <ComicCard
+            item={entry}
+            forceCover
+            coverOverlay={
+                <div className={styles.libraryActions}>
+                    <PullButton title={item.title} />
+                    <DownloadMoreButton item={item} />
+                </div>
+            }
+        />
+    );
+}
+
+/** A post can offer several files, and how many is only known once its links are fetched. */
+function DownloadMoreButton({ item }: { item: IStorePost }) {
+    const { state, download } = useStoreDownload(item);
+    const label = state.status === 'error' ? 'Retry download' : 'Download from store';
+
+    return (
+        <button
+            type="button"
+            className={[styles.moreBtn, state.status === 'error' ? styles.failed : '']
+                .filter(Boolean)
+                .join(' ')}
+            title={label}
+            aria-label={label}
+            disabled={state.status === 'links-loading'}
+            onClick={download}
+        >
+            <DownloadIcon size={14} />
+        </button>
+    );
 }
 
 function PullButton({ title }: { title: string }) {
@@ -46,76 +75,14 @@ function PullButton({ title }: { title: string }) {
 }
 
 function PlainStoreCard({ item }: { item: IStorePost }) {
-    const { openDownloadDirModal } = useDownloadDirModalContext();
-    const { openLinkPickerModal } = useLinkPickerModalContext();
-
     const { toggle: toggleBookmark } = useBookmarkActions();
     const bookmarked = useBookmarksStore((s) => s.items.some((b) => b.key === postKey(item)));
     const downloaded = useDownloadedStore((s) => item.id != null && s.ids.has(item.id));
 
-    const [state, setState] = useState<TCardState>({ status: 'idle' });
+    const { state, download } = useStoreDownload(item);
     const [coverLoaded, setCoverLoaded] = useState(false);
     const lastRenderable = useRef<TCardState>(state);
     const displayState = state.status === 'links-loading' ? lastRenderable.current : state;
-
-    async function startDownload(link: IStoreLink) {
-        if (!item.id) return;
-
-        const outputDir = await openDownloadDirModal(link.title);
-
-        if (!outputDir) {
-            setState({ status: 'idle' });
-            return;
-        }
-
-        try {
-            await startDownloadJob({
-                id: item.id,
-                title: link.title,
-                uuid: link.uuid,
-                outputDir,
-                strat: STRAT,
-            });
-            DOWNLOAD_TRACKER.started();
-            setState({ status: 'idle' });
-            toast.success('Download in progress');
-        } catch (e) {
-            const message = e instanceof Error ? e.message : 'Download failed.';
-            setState({ status: 'error', message });
-            toast.error(message);
-        }
-    }
-
-    async function onDownloadClick() {
-        if (!item.id) return;
-
-        setState({ status: 'links-loading' });
-
-        try {
-            const links = await getComicLinks(item.id, STRAT);
-            if (links.length === 0) {
-                setState({ status: 'error', message: 'No download links found.' });
-                return;
-            }
-            if (links.length === 1) {
-                await startDownload(links[0]);
-                return;
-            }
-
-            const chosen = await openLinkPickerModal(links, item.title);
-
-            if (!chosen) {
-                setState({ status: 'idle' });
-                return;
-            }
-
-            await startDownload(chosen);
-        } catch (e) {
-            const message = e instanceof Error ? e.message : 'Failed to fetch links.';
-            setState({ status: 'error', message });
-            toast.error(message);
-        }
-    }
 
     function onCoverLoad() {
         setCoverLoaded(true);
@@ -133,7 +100,7 @@ function PlainStoreCard({ item }: { item: IStorePost }) {
     function renderAction(curr: TCardState) {
         if (curr.status === 'idle') {
             return (
-                <BRButton text="" onClick={onDownloadClick} variant="classic">
+                <BRButton text="" onClick={download} variant="classic">
                     <span>{downloaded ? '✓ Downloaded' : 'Download'}</span>
                 </BRButton>
             );
@@ -141,12 +108,7 @@ function PlainStoreCard({ item }: { item: IStorePost }) {
 
         if (curr.status === 'error') {
             return (
-                <BRButton
-                    text=""
-                    variant="classic"
-                    className={styles.retryBtn}
-                    onClick={onDownloadClick}
-                >
+                <BRButton text="" variant="classic" className={styles.retryBtn} onClick={download}>
                     <span>Retry</span>
                 </BRButton>
             );
