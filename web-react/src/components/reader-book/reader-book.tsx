@@ -7,15 +7,21 @@ import styles from './reader-book.module.css';
 
 type TSide = 'left' | 'right';
 
+/** Room kept around the book for its page edges and shadow, in px. */
+const MARGIN_X = 20;
+const MARGIN_Y = 14;
+
 /** The comic as an open printed issue. Moving to a neighbouring spread swings a leaf across. */
 export function ReaderBook({
     uid,
     spread,
+    total,
     ratio,
     fitWidth,
 }: {
     uid: string;
     spread: TSpread;
+    total: number;
     ratio: (page: number) => number;
     fitWidth: boolean;
 }) {
@@ -30,11 +36,12 @@ export function ReaderBook({
     const from = shown.from;
     const forward = from !== null && shown.spread[0] > from[0];
 
-    const toBook = bookLayout(shown.spread, ratio);
-    const fromBook = from ? bookLayout(from, ratio) : toBook;
+    const toBook = bookLayout(shown.spread, total, ratio);
+    const fromBook = from ? bookLayout(from, total, ratio) : toBook;
 
     const height = (span: number) => {
-        const fitted = fitWidth ? `100vw / ${span}` : `min(100vw / ${span}, 100dvh)`;
+        const across = `(100vw - ${MARGIN_X * 2}px) / ${span}`;
+        const fitted = fitWidth ? across : `min(${across}, 100dvh - ${MARGIN_Y * 2}px)`;
         return `calc(var(--reader-zoom, 1) * ${fitted})`;
     };
     const widths = (book: typeof toBook) => {
@@ -47,8 +54,12 @@ export function ReaderBook({
     const old = widths(fromBook);
 
     const turningHalf = `max(${to.half}, ${old.half})`;
-    const width = from ? `calc(${turningHalf} * 2)` : `calc(${to.l} + ${to.r})`;
-    const spine = (shift: string) => (from ? `calc(${turningHalf} + ${shift})` : to.l);
+    const width = from ? `${turningHalf} * 2` : `${to.l} + ${to.r}`;
+    const tallest = from
+        ? `max(${height(toBook.span)}, ${height(fromBook.span)})`
+        : height(toBook.span);
+    const spine = (shift: string) =>
+        `calc(${MARGIN_X}px + ${from ? `${turningHalf} + ${shift}` : to.l})`;
 
     const leaf = (book: typeof toBook, side: TSide, motion?: string) => {
         const data = book[side];
@@ -81,6 +92,46 @@ export function ReaderBook({
         );
     };
 
+    const backing = (book: typeof toBook, side: TSide) => {
+        const data = book[side];
+        if (!data) return null;
+        const h = height(book.span);
+        return (
+            <div
+                key={`backing-${side}`}
+                className={`${styles.backing} ${styles[side]}`}
+                style={
+                    {
+                        width: `calc(${h} * ${data.w} + ${data.stack}px)`,
+                        height: h,
+                        '--stack': `${data.stack}px`,
+                    } as CSSProperties
+                }
+            />
+        );
+    };
+
+    const castShadow = (book: typeof toBook, turning: typeof toBook, side: TSide) => {
+        const data = book[side];
+        if (!data) return null;
+        const h = height(book.span);
+        return (
+            <div
+                key={`cast-${side}`}
+                className={[styles.cast, styles[side], turning === toBook ? styles.castLanding : '']
+                    .filter(Boolean)
+                    .join(' ')}
+                style={
+                    {
+                        width: `calc(${h} * ${data.w})`,
+                        height: h,
+                        '--reach': `calc(${height(turning.span)} * ${turning[side]?.w ?? 0})`,
+                    } as CSSProperties
+                }
+            />
+        );
+    };
+
     const lifted: TSide = forward ? 'right' : 'left';
     const landing: TSide = forward ? 'left' : 'right';
 
@@ -90,10 +141,8 @@ export function ReaderBook({
             key={shown.spread[0]}
             className={styles.book}
             style={{
-                width,
-                height: from
-                    ? `max(${height(toBook.span)}, ${height(fromBook.span)})`
-                    : height(toBook.span),
+                width: `calc(${width} + ${MARGIN_X * 2}px)`,
+                height: `calc(${tallest} + ${MARGIN_Y * 2}px)`,
             }}
         >
             <div
@@ -107,13 +156,19 @@ export function ReaderBook({
             >
                 {from ? (
                     <>
+                        {backing(toBook, lifted)}
+                        {backing(fromBook, landing)}
                         {leaf(toBook, lifted)}
                         {leaf(fromBook, landing)}
+                        {castShadow(toBook, fromBook, lifted)}
+                        {castShadow(fromBook, toBook, landing)}
                         {leaf(fromBook, lifted, styles.lifting)}
                         {leaf(toBook, landing, styles.landing)}
                     </>
                 ) : (
                     <>
+                        {backing(toBook, 'left')}
+                        {backing(toBook, 'right')}
                         {leaf(toBook, 'left')}
                         {leaf(toBook, 'right')}
                     </>

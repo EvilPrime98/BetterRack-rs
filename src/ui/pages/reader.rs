@@ -624,11 +624,12 @@ impl ReaderPage {
         let images = self.images.read(cx);
         Book::new(
             spread,
+            self.total(),
             |p| images.aspect(p).unwrap_or(DEFAULT_ASPECT),
             self.stores.prefs.read(cx).prefs.fit_width,
             zoom,
-            self.viewer_w,
-            self.viewer_h,
+            self.viewer_w - spread::MARGIN_X * 2.0,
+            self.viewer_h - spread::MARGIN_Y * 2.0,
         )
         .snapped(scale)
     }

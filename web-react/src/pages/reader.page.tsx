@@ -201,6 +201,7 @@ export function ReaderPage() {
                         key={uid}
                         uid={uid}
                         spread={spread}
+                        total={numPages}
                         ratio={ratio}
                         fitWidth={fitWidth}
                     />

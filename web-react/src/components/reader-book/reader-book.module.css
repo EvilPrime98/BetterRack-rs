@@ -15,22 +15,56 @@
     animation: spine 420ms ease-in-out;
 }
 
-.leaf {
+.leaf,
+.backing,
+.cast {
     position: absolute;
     top: 0;
     bottom: 0;
     margin-block: auto;
+}
+
+.leaf,
+.cast {
     overflow: hidden;
 }
 
 .left {
+    --from-spine: to left;
+
     right: 0;
     transform-origin: right;
 }
 
 .right {
+    --from-spine: to right;
+
     left: 0;
     transform-origin: left;
+}
+
+.backing {
+    background: #d9d3c6;
+    box-shadow: 0 6px 18px rgba(0, 0, 0, 0.7);
+}
+
+.backing::after {
+    content: '';
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    width: var(--stack);
+    background:
+        linear-gradient(var(--from-spine), transparent, rgba(0, 0, 0, 0.45)),
+        repeating-linear-gradient(var(--from-spine), #6f6a60 0 1px, transparent 1px 2px);
+}
+
+.backing.left::after {
+    left: 0;
+}
+
+.backing.right::after {
+    right: 0;
 }
 
 .leaf img {
@@ -40,23 +74,55 @@
     max-width: none;
 }
 
-/* The fold at the spine. */
-.open::after {
+.leaf::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+}
+
+.leaf:not(.open)::after {
+    background:
+        linear-gradient(var(--from-spine), rgba(0, 0, 0, 0.16), transparent 5%),
+        linear-gradient(var(--from-spine), rgba(0, 0, 0, 0.4), transparent 1.2%);
+}
+
+.leaf.open::after {
+    background:
+        linear-gradient(
+            var(--from-spine),
+            transparent 10%,
+            rgba(255, 255, 255, 0.04) 26%,
+            transparent 50%
+        ),
+        linear-gradient(var(--from-spine), rgba(0, 0, 0, 0.14), transparent 28%),
+        linear-gradient(var(--from-spine), rgba(0, 0, 0, 0.24), transparent 11%),
+        linear-gradient(var(--from-spine), rgba(0, 0, 0, 0.38), transparent 3%);
+}
+
+/* Mirrored on the left, so that the shadow is positioned from the spine on both sides. */
+.cast.left {
+    transform: scaleX(-1);
+    transform-origin: center;
+}
+
+.cast::after {
     content: '';
     position: absolute;
     top: 0;
     bottom: 0;
-    width: 12%;
-}
-
-.open.left::after {
-    right: 0;
-    background: linear-gradient(to right, transparent, rgba(0, 0, 0, 0.25));
-}
-
-.open.right::after {
     left: 0;
-    background: linear-gradient(to left, transparent, rgba(0, 0, 0, 0.25));
+    width: 30%;
+    opacity: 0;
+    transform-origin: left;
+    background: linear-gradient(to right, rgba(0, 0, 0, 0.4), transparent);
+    animation:
+        cast-reach 210ms cubic-bezier(0.55, 0, 1, 0.45),
+        cast-grow 210ms cubic-bezier(0, 0.55, 0.45, 1);
+}
+
+.castLanding::after {
+    animation-delay: 210ms;
+    animation-direction: reverse;
 }
 
 .lifting {
@@ -70,6 +136,28 @@
 @keyframes spine {
     from {
         left: var(--spine-from);
+    }
+}
+
+@keyframes cast-reach {
+    from {
+        translate: var(--reach);
+    }
+
+    to {
+        translate: 0;
+    }
+}
+
+@keyframes cast-grow {
+    from {
+        scale: 0 1;
+        opacity: 0;
+    }
+
+    to {
+        scale: 1;
+        opacity: 1;
     }
 }
 
