@@ -349,9 +349,21 @@ describe('double page spreads', () => {
     });
 
     it('keeps the size of the book when it is closed', () => {
-        const cover = bookLayout([1, 1], () => 0.5);
+        const cover = bookLayout([1, 1], 10, () => 0.5);
         expect([cover.span, cover.left, cover.right?.page]).toEqual([1, null, 1]);
-        const wide = bookLayout([4, 4], () => 1.5);
+        const wide = bookLayout([4, 4], 10, () => 1.5);
         expect([wide.span, wide.left?.half, wide.right?.page]).toEqual([1.5, true, 4]);
+    });
+
+    it('moves the page edges from right to left while reading', () => {
+        const stacks = (spread: TSpread, total = 40) => {
+            const book = bookLayout(spread, total, () => 0.5);
+            return [book.left?.stack, book.right?.stack];
+        };
+        expect(stacks([1, 1])).toEqual([undefined, 9]);
+        expect(stacks([2, 3])).toEqual([2, 9]);
+        expect(stacks([38, 39])).toEqual([9, 2]);
+        expect(stacks([40, 40])).toEqual([9, undefined]);
+        expect(stacks([2, 3], 2000)).toEqual([2, 14]);
     });
 });
