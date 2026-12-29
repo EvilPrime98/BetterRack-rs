@@ -51,6 +51,7 @@ function readStoredStructure(): TLibraryStructure {
 
 interface ILibraryStore {
     groups: ILibraryGroup[];
+    loadState: 'loading' | 'ready' | 'failed';
     searchQuery: string;
     structure: TLibraryStructure;
     /**
@@ -93,6 +94,7 @@ async function keepingComicData<T>(request: () => Promise<T>): Promise<T> {
 
 export const useLibraryStore = create<ILibraryStore>((set, get) => ({
     groups: [],
+    loadState: 'loading',
     searchQuery: '',
     structure: readStoredStructure(),
     lastDeleted: null,
@@ -125,6 +127,7 @@ export const useLibraryStore = create<ILibraryStore>((set, get) => ({
             !inFlight[structure]
         ) {
             if (get().groups !== cached.groups) set({ groups: cached.groups });
+            set({ loadState: 'ready' });
             return;
         }
         if (!inFlight[structure]) {
@@ -136,7 +139,14 @@ export const useLibraryStore = create<ILibraryStore>((set, get) => ({
                 delete inFlight[structure];
             });
         }
-        await inFlight[structure];
+        set({ loadState: 'loading' });
+        try {
+            await inFlight[structure];
+        } catch (e) {
+            if (get().structure === structure) set({ loadState: 'failed' });
+            throw e;
+        }
+        if (get().structure === structure) set({ loadState: 'ready' });
     },
 
     refreshLibrary: async (options) => {

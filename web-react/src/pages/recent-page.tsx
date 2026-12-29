@@ -10,6 +10,8 @@ import styles from './recent-page.module.css';
 import { BRDropdown } from '@/components/br-dropdown/br-dropdown';
 import { LayoutSelector } from '@/components/layout/layout-selector';
 import { StateFilter } from '@/components/state-filter/state-filter';
+import { EmptyNote, FilteredOutNote } from '@/components/empty-note/empty-note';
+import { useFilteredOut } from '@/hooks/useFilteredOut';
 
 const WINDOW_DROPDOWN_OPTIONS = RECENT_WINDOW_OPTIONS.map((opt) => ({
     value: opt.label,
@@ -27,7 +29,8 @@ export function RecentPage() {
         () => RECENT_WINDOW_OPTIONS.find((opt) => opt.label === filter) || RECENT_WINDOW_OPTIONS[0],
     );
 
-    const { items, isLoading, error } = useRecentlyAdded(selectedWindow.hours);
+    const { items, isLoading, error, retry } = useRecentlyAdded(selectedWindow.hours);
+    const filteredOut = useFilteredOut(items);
 
     const comicsType = useComicsTypeStore((s) => s.type);
 
@@ -75,11 +78,15 @@ export function RecentPage() {
                 {isLoading ? (
                     <p className={styles.empty}>Loading recently added comics…</p>
                 ) : error ? (
-                    <p className={styles.empty}>{error}</p>
+                    <EmptyNote className={styles.empty} action={{ label: 'Retry', run: retry }}>
+                        {error}
+                    </EmptyNote>
                 ) : items.length === 0 ? (
                     <p className={styles.empty}>
                         Nothing added in the {selectedWindow.label.toLowerCase()}.
                     </p>
+                ) : filteredOut ? (
+                    <FilteredOutNote className={styles.empty} />
                 ) : (
                     <section
                         className={[

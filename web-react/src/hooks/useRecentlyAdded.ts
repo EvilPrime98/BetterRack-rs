@@ -7,6 +7,7 @@ export function useRecentlyAdded(windowHours: number) {
     const [items, setItems] = useState<ILibraryResponseItem[]>([]);
     const [isLoading, setIsLoading] = useState(true);
     const [error, setError] = useState<string | null>(null);
+    const [attempt, setAttempt] = useState(0);
     const requestId = useRef(0);
     const lastDeleted = useLibraryStore((s) => s.lastDeleted);
 
@@ -27,7 +28,7 @@ export function useRecentlyAdded(windowHours: number) {
             .finally(() => {
                 if (requestId.current === currentRequest) setIsLoading(false);
             });
-    }, [windowHours]);
+    }, [windowHours, attempt]);
 
     // A delete goes through the library store. This view does not read that store for anything else.
     // Remove the deleted entry from the local list, so its card leaves the /new view without a reload.
@@ -36,5 +37,7 @@ export function useRecentlyAdded(windowHours: number) {
         setItems((prev) => prev.filter((item) => item.uid !== lastDeleted.uid));
     }, [lastDeleted]);
 
-    return { items, isLoading, error };
+    const retry = () => setAttempt((n) => n + 1);
+
+    return { items, isLoading, error, retry };
 }

@@ -10,6 +10,8 @@ import { CloseIcon } from '@/icons/close.icon';
 import { LayoutSelector } from '@/components/layout/layout-selector';
 import { StateFilter } from '@/components/state-filter/state-filter';
 import styles from './filtered-page.module.css';
+import { FilteredOutNote } from '@/components/empty-note/empty-note';
+import { useFilteredOut } from '@/hooks/useFilteredOut';
 
 export function FilterPage() {
     const navigate = useNavigate();
@@ -20,6 +22,7 @@ export function FilterPage() {
     const comicsType = useComicsTypeStore((s) => s.type);
 
     const writer = filters[COMIC_FILTERS.writer];
+    const filteredOut = useFilteredOut(items);
 
     return (
         <Layout>
@@ -60,6 +63,8 @@ export function FilterPage() {
 
                 {items.length === 0 ? (
                     <p className={styles.empty}>No comics in your library yet.</p>
+                ) : filteredOut ? (
+                    <FilteredOutNote className={styles.empty} />
                 ) : (
                     <section
                         className={[

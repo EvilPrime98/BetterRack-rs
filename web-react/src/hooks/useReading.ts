@@ -9,6 +9,7 @@ export function useReading() {
     const [items, setItems] = useState<ILibraryResponseItem[]>([]);
     const [isLoading, setIsLoading] = useState(true);
     const [error, setError] = useState<string | null>(null);
+    const [attempt, setAttempt] = useState(0);
     const lastDeleted = useLibraryStore((s) => s.lastDeleted);
     const comicCache = useComicCacheStore((s) => s.cache);
 
@@ -32,7 +33,7 @@ export function useReading() {
         return () => {
             isCurrent = false;
         };
-    }, []);
+    }, [attempt]);
 
     useEffect(() => {
         if (!lastDeleted) return;
@@ -47,5 +48,11 @@ export function useReading() {
         [items, comicCache],
     );
 
-    return { items: inProgress, isLoading, error };
+    const retry = () => {
+        setError(null);
+        setIsLoading(true);
+        setAttempt((n) => n + 1);
+    };
+
+    return { items: inProgress, isLoading, error, retry };
 }
