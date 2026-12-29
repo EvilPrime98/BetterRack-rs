@@ -49,6 +49,28 @@ pub fn text_muted() -> Rgba {
 pub fn hover() -> Rgba {
     rgba(0xffffff14)
 }
+pub fn wash() -> Rgba {
+    rgba(0xffffff0f)
+}
+/// Secondary text and notes. At least 4.5:1 on the page, on cards and on hovered folder cards.
+pub fn text_subtle() -> Rgba {
+    rgb(0xa8a8a8)
+}
+/// Unfilled rating star: 3:1 against both a card and a filled star.
+pub fn star_empty() -> Rgba {
+    rgb(0x808080)
+}
+pub fn focus_ring() -> Rgba {
+    rgb(0xffffff)
+}
+
+pub const CONTROL_H: f32 = 34.0;
+/// Corner radii: menu items, controls, cover cards, panels.
+pub const RADIUS_SM: f32 = 4.0;
+pub const RADIUS_MD: f32 = 6.0;
+pub const RADIUS_LG: f32 = 10.0;
+pub const RADIUS_XL: f32 = 14.0;
+pub const TITLE_SIZE: f32 = 18.0;
 
 pub fn header_height() -> Pixels {
     px(56.0)

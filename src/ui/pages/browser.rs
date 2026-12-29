@@ -736,7 +736,7 @@ impl BrowserPage {
             .rounded(px(6.0))
             .when(enabled, |s| {
                 s.cursor_pointer()
-                    .hover(|s| s.bg(rgba(0xffffff0f)))
+                    .hover(|s| s.bg(theme::wash()))
                     .on_click(on_click)
             })
             .child(icon(glyph, px(16.0)).text_color(if enabled {
@@ -819,7 +819,7 @@ impl BrowserPage {
                     .cursor_pointer()
                     .text_size(px(12.0))
                     .text_color(theme::text_muted())
-                    .hover(|s| s.bg(rgba(0xffffff0f)).text_color(theme::text()))
+                    .hover(|s| s.bg(theme::wash()).text_color(theme::text()))
                     .on_click(
                         cx.listener(move |this, _, window, cx| this.open(url.clone(), window, cx)),
                     )
