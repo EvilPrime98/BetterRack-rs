@@ -19,6 +19,7 @@ use crate::state::Stores;
 use crate::state::reader_images::ReaderSource;
 use crate::ui::app_loader::app_loader;
 use crate::ui::components::button::{ButtonVariant, button};
+use crate::ui::components::focus::{self, FocusNext, FocusPrev};
 use crate::ui::components::tab_bar::{TabBar, TabEvent};
 use crate::ui::confirm::{self, ConfirmHost, ConfirmOptions};
 use crate::ui::modals::{self, ModalHost};
@@ -57,6 +58,8 @@ pub fn bind_keys(cx: &mut App) {
         gpui::KeyBinding::new("secondary-o", OpenFileDialog, None),
         gpui::KeyBinding::new("ctrl-w", CloseTab, None),
         gpui::KeyBinding::new("ctrl-tab", NextTab, None),
+        gpui::KeyBinding::new("tab", FocusNext, None),
+        gpui::KeyBinding::new("shift-tab", FocusPrev, None),
         // F11 anywhere; macOS also uses ctrl-cmd-f.
         gpui::KeyBinding::new("f11", ToggleFullscreen, None),
         #[cfg(target_os = "macos")]
@@ -169,6 +172,17 @@ impl AppRoot {
         subs.push(cx.on_app_quit(move |_, cx| {
             let flush = comics.update(cx, |s, cx| s.flush_pending(cx));
             async move { flush.await }
+        }));
+
+        // The focused element can leave the screen (a closed menu, a card scrolled away).
+        // Shortcuts only reach us while something on the page has focus.
+        subs.push(cx.on_focus_lost(window, |this, window, cx| {
+            let handle = match &this.page {
+                _ if this.modals.read(cx).is_open() => this.modals.focus_handle(cx),
+                Page::Reader(page) => page.focus_handle(cx),
+                _ => this.focus.clone(),
+            };
+            window.focus(&handle, cx);
         }));
 
         let tab_bar = cx.new(|_| TabBar::default());
@@ -783,6 +797,23 @@ pub fn unlink_server(cx: &mut App) {
     }
 }
 
+impl AppRoot {
+    fn move_focus(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let dialog = if self.confirm.read(cx).is_open() {
+            Some(self.confirm.focus_handle(cx))
+        } else if self.modals.read(cx).is_open() {
+            Some(self.modals.focus_handle(cx))
+        } else {
+            None
+        };
+        match dialog {
+            Some(dialog) => focus::cycle(&dialog, forward, window, cx),
+            None if forward => window.focus_next(cx),
+            None => window.focus_prev(cx),
+        }
+    }
+}
+
 impl Focusable for AppRoot {
     fn focus_handle(&self, _cx: &App) -> FocusHandle {
         self.focus.clone()
@@ -863,6 +894,12 @@ impl Render for AppRoot {
                 }
             }))
             .on_action(cx.listener(|this, _: &NextTab, window, cx| this.next_tab(window, cx)))
+            .on_action(
+                cx.listener(|this, _: &FocusNext, window, cx| this.move_focus(true, window, cx)),
+            )
+            .on_action(
+                cx.listener(|this, _: &FocusPrev, window, cx| this.move_focus(false, window, cx)),
+            )
             .on_action(cx.listener(|_, _: &ToggleFullscreen, window, _| window.toggle_fullscreen()))
             // The Linux close button goes through here so it is guarded like the OS close.
             .on_action(cx.listener(|this, _: &RequestClose, window, cx| {

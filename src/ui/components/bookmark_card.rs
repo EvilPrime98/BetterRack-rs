@@ -1,17 +1,20 @@
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, InteractiveElement, IntoElement, ObjectFit, ParentElement, SharedString,
-    Styled, StyledImage as _, div, img, linear_color_stop, linear_gradient, px, rgb, rgba,
+    AnyElement, App, InteractiveElement, IntoElement, MouseButton, ObjectFit, ParentElement,
+    SharedString, Styled, StyledImage as _, div, img, linear_color_stop, linear_gradient, px, rgb,
+    rgba,
 };
 
 use crate::model::StoreBookmark;
 use crate::state::Stores;
 use crate::state::thumbnails::Thumb;
+use crate::ui::components::button::icon_button;
 use crate::ui::components::comic_card::{
-    COVER_MAX_CARD_W, COVER_RATIO, PAD_COVER, action_button, menu_item, menu_shell, rating_with,
-    read_bar, set_card_menu,
+    COVER_MAX_CARD_W, COVER_RATIO, CardFocus, MenuRow, PAD_COVER, menu_shell, rating_with,
+    read_bar, set_card_menu, tone,
 };
+use crate::ui::components::focus::keep_focus;
 use crate::ui::icons::{Icon, icon};
 use crate::ui::theme;
 
@@ -29,6 +32,7 @@ fn cover(
     w: f32,
     downloading: bool,
     group: &SharedString,
+    controls_shown: bool,
 ) -> impl IntoElement {
     let frame = div()
         .relative()
@@ -92,7 +96,7 @@ fn cover(
         .border_1()
         .border_color(rgba(0x34c3d173))
         .child(icon(Icon::Bookmark, px(11.0)).text_color(theme::accent()));
-    let rating_badge = (b.rating > 0.0).then(|| {
+    let rating_badge = (!controls_shown && b.rating > 0.0).then(|| {
         div()
             .absolute()
             .left(px(6.0))
@@ -133,26 +137,28 @@ fn cover(
         .children(status)
 }
 
+fn set_rating(key: &str, stores: &Stores) -> Rc<dyn Fn(f32, &mut App)> {
+    let (stores, key) = (stores.clone(), key.to_string());
+    Rc::new(move |value, cx| {
+        stores.bookmarks.update(cx, |s, cx| {
+            s.set_rating(&key, value, cx);
+            if value > 0.0 {
+                s.set_read(&key, true, cx);
+            }
+        });
+    })
+}
+
 fn overlay(
     b: &StoreBookmark,
     menu_open: bool,
+    focused: bool,
     group: &SharedString,
     stores: &Stores,
 ) -> impl IntoElement {
     let key = b.key.clone();
     let menu_key = menu_id(&key);
     let is_read = b.read;
-    let on_rating: Rc<dyn Fn(f32, &mut App)> = {
-        let (stores, key) = (stores.clone(), key.clone());
-        Rc::new(move |value, cx| {
-            stores.bookmarks.update(cx, |s, cx| {
-                s.set_rating(&key, value, cx);
-                if value > 0.0 {
-                    s.set_read(&key, true, cx);
-                }
-            });
-        })
-    };
     let overlay = div()
         .absolute()
         .left_0()
@@ -170,7 +176,7 @@ fn overlay(
             linear_color_stop(rgba(0x00000000), 0.0),
             linear_color_stop(rgba(0x000000d0), 1.0),
         ));
-    let overlay = if menu_open {
+    let overlay = if menu_open || focused {
         overlay
     } else {
         overlay
@@ -184,7 +190,7 @@ fn overlay(
                 .py(px(3.0))
                 .rounded_full()
                 .bg(rgba(0x000000a6))
-                .child(rating_with(&key, b.rating, 18.0, on_rating)),
+                .child(rating_with(&key, b.rating, 18.0, set_rating(&key, stores))),
         )
         .child(
             div()
@@ -192,10 +198,10 @@ fn overlay(
                 .items_center()
                 .gap(px(5.0))
                 .w_full()
-                .child(action_button(
-                    format!("bm-read-{key}").into(),
+                .child(icon_button(
+                    format!("bm-read-{key}"),
                     Icon::Check,
-                    is_read,
+                    tone(is_read),
                     {
                         let (stores, key) = (stores.clone(), key.clone());
                         move |cx| {
@@ -206,10 +212,10 @@ fn overlay(
                     },
                 ))
                 .child(div().flex_1())
-                .child(action_button(
-                    format!("bm-more-{key}").into(),
+                .child(icon_button(
+                    format!("bm-more-{key}"),
                     Icon::Dots,
-                    menu_open,
+                    tone(menu_open),
                     {
                         let stores = stores.clone();
                         move |cx| set_card_menu(&stores, &menu_key, !menu_open, cx)
@@ -221,66 +227,45 @@ fn overlay(
 fn menu(b: &StoreBookmark, stores: &Stores) -> impl IntoElement {
     let key = b.key.clone();
     let menu_key = menu_id(&key);
-    let close = {
+    let close: Rc<dyn Fn(&mut App)> = {
         let (stores, menu_key) = (stores.clone(), menu_key.clone());
         Rc::new(move |cx: &mut App| set_card_menu(&stores, &menu_key, false, cx))
     };
-    let then_close = |f: Box<dyn Fn(&mut App)>| {
-        let close = close.clone();
-        move |cx: &mut App| {
-            close(cx);
-            f(cx);
-        }
-    };
     menu_shell(
-        close.clone(),
+        menu_key,
+        close,
         vec![
-            menu_item(
-                format!("bm-download-{key}").into(),
-                Icon::Download,
-                "Download",
-                false,
-                then_close(Box::new({
+            MenuRow::Rating {
+                uid: key.clone(),
+                value: b.rating,
+                on_set: set_rating(&key, stores),
+            },
+            MenuRow::action(format!("bm-download-{key}"), Icon::Download, "Download", {
+                let (stores, key) = (stores.clone(), key.clone());
+                move |cx| crate::state::bookmarks::download(&stores, &key, cx)
+            }),
+            MenuRow::action(format!("bm-move-{key}"), Icon::Folder, "Move", {
+                let (stores, key) = (stores.clone(), key.clone());
+                move |cx| {
                     let (stores, key) = (stores.clone(), key.clone());
-                    move |cx| crate::state::bookmarks::download(&stores, &key, cx)
-                })),
-            )
-            .into_any_element(),
-            menu_item(
-                format!("bm-move-{key}").into(),
-                Icon::Folder,
-                "Move",
-                false,
-                then_close(Box::new({
-                    let (stores, key) = (stores.clone(), key.clone());
-                    move |cx| {
-                        let (stores, key) = (stores.clone(), key.clone());
-                        crate::ui::modals::open_pick_folder(
-                            cx,
-                            "Move bookmark to:",
-                            "",
-                            move |folder, cx| {
-                                stores
-                                    .bookmarks
-                                    .update(cx, |s, cx| s.move_to(&key, folder, cx))
-                            },
-                        );
-                    }
-                })),
-            )
-            .into_any_element(),
-            menu_item(
-                format!("bm-remove-{key}").into(),
-                Icon::Trash,
-                "Remove",
-                true,
-                then_close(Box::new({
-                    let (stores, key) = (stores.clone(), key.clone());
-                    move |cx| stores.bookmarks.update(cx, |s, cx| s.remove(&key, cx))
-                })),
-            )
-            .into_any_element(),
+                    crate::ui::modals::open_pick_folder(
+                        cx,
+                        "Move bookmark to:",
+                        "",
+                        move |folder, cx| {
+                            stores
+                                .bookmarks
+                                .update(cx, |s, cx| s.move_to(&key, folder, cx))
+                        },
+                    );
+                }
+            }),
+            MenuRow::danger(format!("bm-remove-{key}"), Icon::Trash, "Remove", {
+                let (stores, key) = (stores.clone(), key.clone());
+                move |cx| stores.bookmarks.update(cx, |s, cx| s.remove(&key, cx))
+            }),
         ],
+        (6.0, 38.0),
     )
 }
 
@@ -289,6 +274,7 @@ pub fn bookmark_card(
     thumb: Option<Thumb>,
     stores: &Stores,
     col_w: f32,
+    focus: &CardFocus,
     cx: &App,
 ) -> AnyElement {
     let key = b.key.clone();
@@ -313,13 +299,27 @@ pub fn bookmark_card(
                 .gap(px(6.0))
                 .w(px(card_w))
                 .p(px(PAD_COVER))
-                .rounded(px(10.0))
+                .rounded(px(theme::RADIUS_LG))
                 .group_hover(group.clone(), |s| s.bg(rgba(0xffffff0b)))
+                // Not a tab stop (there is nothing to open), only the parent of its controls.
+                .track_focus(&focus.handle)
+                .on_mouse_down(MouseButton::Left, keep_focus)
                 .child(
                     div()
                         .relative()
-                        .child(cover(b, thumb, inner_w, downloading, &group))
-                        .children((!downloading).then(|| overlay(b, menu_open, &group, stores)))
+                        .child(cover(
+                            b,
+                            thumb,
+                            inner_w,
+                            downloading,
+                            &group,
+                            menu_open || focus.keyboard_within,
+                        ))
+                        .children(
+                            (!downloading).then(|| {
+                                overlay(b, menu_open, focus.keyboard_within, &group, stores)
+                            }),
+                        )
                         .children((menu_open && !downloading).then(|| menu(b, stores))),
                 )
                 .child(read_bar(read_per))

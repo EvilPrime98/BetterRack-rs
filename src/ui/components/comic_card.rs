@@ -7,10 +7,10 @@ use std::time::Duration;
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    Animation, AnimationExt as _, AnyElement, App, Context, EventEmitter, InteractiveElement,
-    IntoElement, MouseButton, ObjectFit, ParentElement, SharedString, StatefulInteractiveElement,
-    Styled, StyledImage as _, deferred, div, ease_in_out, img, linear_color_stop, linear_gradient,
-    px, rgb, rgba,
+    Animation, AnimationExt as _, AnyElement, App, ClickEvent, Context, EventEmitter, FocusHandle,
+    InteractiveElement, IntoElement, MouseButton, ObjectFit, ParentElement, SharedString,
+    StatefulInteractiveElement, Styled, StyledImage as _, deferred, div, ease_in_out, img,
+    linear_color_stop, linear_gradient, px, rgb, rgba,
 };
 
 use crate::model::{ComicsType, LibraryEntry, MetaSource, json_text};
@@ -18,7 +18,10 @@ use crate::route::{Navigate, Route};
 use crate::state::Stores;
 use crate::state::identify::CardInfo;
 use crate::state::thumbnails::Thumb;
+use crate::ui::components::button::{IconTone, icon_button, swallow_mouse_down};
 use crate::ui::components::drag_move::draggable;
+use crate::ui::components::focus::KeyboardFocus as _;
+use crate::ui::components::popup::{Popup, Restore};
 use crate::ui::confirm::{self, ConfirmOptions};
 use crate::ui::icons::{Icon, icon};
 use crate::ui::motion;
@@ -30,18 +33,23 @@ pub const COVER_MAX_CARD_W: f32 = 220.0;
 pub const DETAIL_COVER_W: f32 = 180.0;
 pub const PAD_COVER: f32 = 10.0;
 const PAD_DETAIL: f32 = 14.0;
+const CARD_BORDERS_Y: f32 = 2.0;
+const GAP_AND_READ_BAR: f32 = 6.0 + 4.0;
+pub const FOLDER_TILE: f32 = 76.0;
 
 /// Pixel height of one grid row's card for the given layout/column width (the grid needs uniform
 /// rows, so heights are computed instead of measured).
 pub fn card_height(kind: ComicsType, col_w: f32, has_comics: bool) -> f32 {
     match kind {
         // Folder-only pages (the root, mostly) do not need a comic card's height.
-        ComicsType::Detail if !has_comics => PAD_DETAIL * 2.0 + 76.0,
+        ComicsType::Detail if !has_comics => PAD_DETAIL * 2.0 + FOLDER_TILE + CARD_BORDERS_Y,
         ComicsType::Cover => {
             let w = col_w.min(COVER_MAX_CARD_W) - PAD_COVER * 2.0;
-            PAD_COVER * 2.0 + w * COVER_RATIO + 6.0 + 4.0 + 6.0 + 2.0 + 34.0 + 4.0
+            PAD_COVER * 2.0 + w * COVER_RATIO + GAP_AND_READ_BAR + 6.0 + 2.0 + 34.0 + 4.0
         }
-        ComicsType::Detail => PAD_DETAIL * 2.0 + DETAIL_COVER_W * COVER_RATIO + 8.0 + 6.0 + 4.0,
+        ComicsType::Detail => {
+            PAD_DETAIL * 2.0 + DETAIL_COVER_W * COVER_RATIO + GAP_AND_READ_BAR + CARD_BORDERS_Y
+        }
     }
 }
 
@@ -104,10 +112,6 @@ pub(crate) fn read_bar(percent: f32) -> impl IntoElement {
     }))
 }
 
-pub(crate) fn swallow_mouse_down(_: &gpui::MouseDownEvent, _: &mut gpui::Window, cx: &mut App) {
-    cx.stop_propagation();
-}
-
 fn star_row(size: f32, color: gpui::Rgba) -> gpui::Div {
     div()
         .flex()
@@ -133,21 +137,20 @@ fn star_fill(size: f32, halves: u32) -> gpui::Div {
 const STAR_GAP: f32 = 2.0;
 
 fn rating(uid: &str, current: f32, size: f32, stores: &Stores) -> impl IntoElement {
+    rating_with(uid, current, size, set_rating(uid, stores))
+}
+
+fn set_rating(uid: &str, stores: &Stores) -> Rc<dyn Fn(f32, &mut App)> {
     let stores = stores.clone();
     let owner = uid.to_string();
-    rating_with(
-        uid,
-        current,
-        size,
-        Rc::new(move |value, cx| {
-            stores.comics.update(cx, |s, cx| {
-                s.set_rating(&owner, value, cx);
-                if value > 0.0 {
-                    s.set_read(&owner, true, cx);
-                }
-            });
-        }),
-    )
+    Rc::new(move |value, cx| {
+        stores.comics.update(cx, |s, cx| {
+            s.set_rating(&owner, value, cx);
+            if value > 0.0 {
+                s.set_read(&owner, true, cx);
+            }
+        });
+    })
 }
 
 pub(crate) fn rating_with(
@@ -167,7 +170,7 @@ pub(crate) fn rating_with(
         .flex_none()
         .w(px(pitch * 5.0))
         .h(px(size))
-        .child(star_row(size, rgb(0xa3a7ae)))
+        .child(star_row(size, theme::star_empty()))
         .child(star_fill(size, current_halves).group_hover(row_group.clone(), |s| s.opacity(0.0)));
     row.child(
         div()
@@ -206,42 +209,6 @@ pub(crate) fn rating_with(
     )
 }
 
-pub(crate) fn action_button(
-    id: SharedString,
-    glyph: Icon,
-    hint_active: bool,
-    on_click: impl Fn(&mut App) + 'static,
-) -> impl IntoElement {
-    div()
-        .id(id)
-        .flex()
-        .items_center()
-        .justify_center()
-        .size(px(24.0))
-        .rounded_full()
-        .border_1()
-        .border_color(if hint_active {
-            theme::accent()
-        } else {
-            rgba(0xffffff1f).into()
-        })
-        .bg(rgba(0x121212bf))
-        .text_color(if hint_active {
-            theme::accent()
-        } else {
-            theme::text()
-        })
-        .cursor_pointer()
-        .hover(|s| s.bg(rgba(0x34c3d12e)).text_color(theme::accent()))
-        .on_mouse_down(MouseButton::Left, swallow_mouse_down)
-        .on_click(move |_, _, cx| on_click(cx))
-        .child(icon(glyph, px(13.0)).text_color(if hint_active {
-            theme::accent()
-        } else {
-            theme::text()
-        }))
-}
-
 fn info_row(label: &'static str, value: String) -> Option<impl IntoElement> {
     display(&value).then(|| {
         div()
@@ -251,9 +218,9 @@ fn info_row(label: &'static str, value: String) -> Option<impl IntoElement> {
             .text_size(px(12.0))
             .child(
                 div()
-                    .w(px(56.0))
+                    .w(px(66.0))
                     .flex_none()
-                    .text_size(px(9.0))
+                    .text_size(px(11.0))
                     .font_weight(gpui::FontWeight::BOLD)
                     .text_color(theme::accent())
                     .child(label.to_uppercase()),
@@ -278,6 +245,7 @@ fn cover(
     rating: f32,
     group: &SharedString,
     fresh: bool,
+    controls_shown: bool,
 ) -> impl IntoElement {
     let h = w * COVER_RATIO;
     let zoom = |child: AnyElement| {
@@ -376,7 +344,8 @@ fn cover(
             .bg(rgb(0x13a629))
             .child(icon(Icon::Check, px(12.0)).text_color(rgb(0xffffff)))
     });
-    let rating_badge = (!show_badge_always && rating > 0.0).then(|| {
+    // Gives way to the controls, which draw their own stars in the same place.
+    let rating_badge = (!show_badge_always && !controls_shown && rating > 0.0).then(|| {
         div()
             .absolute()
             .left(px(6.0))
@@ -440,7 +409,7 @@ fn cover(
             .px(px(8.0))
             .pt(px(16.0))
             .pb(px(6.0))
-            .text_size(px(9.0))
+            .text_size(px(11.0))
             .font_weight(gpui::FontWeight::BOLD)
             .text_color(rgb(0xffd66b))
             .bg(rgba(0x000000b3))
@@ -468,6 +437,7 @@ fn cover_overlay(
     is_read: bool,
     current_rating: f32,
     menu_open: bool,
+    focused: bool,
     group: &SharedString,
     stores: &Stores,
 ) -> impl IntoElement {
@@ -489,7 +459,7 @@ fn cover_overlay(
             linear_color_stop(rgba(0x00000000), 0.0),
             linear_color_stop(rgba(0x000000d0), 1.0),
         ));
-    let overlay = if menu_open {
+    let overlay = if menu_open || focused {
         overlay
     } else {
         overlay
@@ -511,10 +481,10 @@ fn cover_overlay(
                 .items_center()
                 .gap(px(5.0))
                 .w_full()
-                .child(action_button(
-                    format!("read-{uid}").into(),
+                .child(icon_button(
+                    format!("read-{uid}"),
                     Icon::Check,
-                    is_read,
+                    tone(is_read),
                     {
                         let (stores, uid) = (stores.clone(), uid.clone());
                         move |cx| {
@@ -524,20 +494,20 @@ fn cover_overlay(
                         }
                     },
                 ))
-                .child(action_button(
-                    format!("identify-{uid}").into(),
+                .child(icon_button(
+                    format!("identify-{uid}"),
                     Icon::Wand,
-                    info.identified,
+                    tone(info.identified),
                     {
                         let uid = uid.clone();
                         move |cx| crate::ui::modals::open_identify(cx, uid.clone())
                     },
                 ))
                 .child(div().flex_1())
-                .child(action_button(
-                    format!("more-{uid}").into(),
+                .child(icon_button(
+                    format!("more-{uid}"),
                     Icon::Dots,
-                    menu_open,
+                    tone(menu_open),
                     {
                         let (stores, uid) = (stores.clone(), uid.clone());
                         move |cx| set_card_menu(&stores, &uid, !menu_open, cx)
@@ -546,18 +516,74 @@ fn cover_overlay(
         )
 }
 
+pub(crate) fn tone(active: bool) -> IconTone {
+    if active {
+        IconTone::Active
+    } else {
+        IconTone::Plain
+    }
+}
+
 pub(crate) fn set_card_menu(stores: &Stores, uid: &str, open: bool, cx: &mut App) {
     stores
         .prefs
         .update(cx, |p, cx| p.set_card_menu(uid, open, cx));
 }
 
-pub(crate) fn menu_item(
+pub(crate) enum MenuRow {
+    Action {
+        id: SharedString,
+        glyph: Icon,
+        label: &'static str,
+        danger: bool,
+        run: Rc<dyn Fn(&mut App)>,
+    },
+    /// Steps the rating by half stars: the stars themselves are too small a target for some.
+    Rating {
+        uid: String,
+        value: f32,
+        on_set: Rc<dyn Fn(f32, &mut App)>,
+    },
+}
+
+impl MenuRow {
+    pub(crate) fn action(
+        id: String,
+        glyph: Icon,
+        label: &'static str,
+        run: impl Fn(&mut App) + 'static,
+    ) -> Self {
+        Self::Action {
+            id: id.into(),
+            glyph,
+            label,
+            danger: false,
+            run: Rc::new(run),
+        }
+    }
+
+    pub(crate) fn danger(
+        id: String,
+        glyph: Icon,
+        label: &'static str,
+        run: impl Fn(&mut App) + 'static,
+    ) -> Self {
+        Self::Action {
+            id: id.into(),
+            glyph,
+            label,
+            danger: true,
+            run: Rc::new(run),
+        }
+    }
+}
+
+fn menu_item(
     id: SharedString,
     glyph: Icon,
     label: &'static str,
     danger: bool,
-    on_click: impl Fn(&mut App) + 'static,
+    on_click: impl Fn(&mut gpui::Window, &mut App) + 'static,
 ) -> impl IntoElement {
     let color = if danger { rgb(0xf0707a) } else { rgb(0xd8d8d8) };
     div()
@@ -566,88 +592,151 @@ pub(crate) fn menu_item(
         .items_center()
         .gap(px(8.0))
         .px(px(10.0))
-        .py(px(7.0))
-        .rounded(px(4.0))
+        .py(px(6.0))
+        .rounded(px(theme::RADIUS_SM))
+        .border_1()
+        .border_color(gpui::transparent_black())
         .cursor_pointer()
         .text_size(px(13.0))
         .text_color(color)
-        .hover(|s| s.bg(rgba(0xffffff0f)))
+        .hover(|s| s.bg(theme::wash()))
+        .keyboard_focusable()
         .on_mouse_down(MouseButton::Left, swallow_mouse_down)
-        .on_click(move |_, _, cx| on_click(cx))
+        .on_click(move |_, window, cx| {
+            cx.stop_propagation();
+            on_click(window, cx)
+        })
         .child(icon(glyph, px(13.0)).text_color(color))
         .child(label)
 }
 
-fn cover_menu(item: &LibraryEntry, stores: &Stores) -> impl IntoElement {
+fn rating_item(uid: &str, value: f32, on_set: Rc<dyn Fn(f32, &mut App)>) -> impl IntoElement {
+    let step = |id: &str, label: &'static str, to: f32| {
+        let on_set = on_set.clone();
+        div()
+            .id(SharedString::from(format!("rate-{id}-{uid}")))
+            .flex()
+            .items_center()
+            .justify_center()
+            .size(px(24.0))
+            .flex_none()
+            .rounded_full()
+            .border_1()
+            .border_color(rgba(0xffffff1f))
+            .cursor_pointer()
+            .hover(|s| s.bg(theme::wash()))
+            .keyboard_focusable()
+            .on_mouse_down(MouseButton::Left, swallow_mouse_down)
+            .on_click(move |_, _, cx| {
+                cx.stop_propagation();
+                if to != value {
+                    on_set(to, cx);
+                }
+            })
+            .child(label)
+    };
+    div()
+        .flex()
+        .items_center()
+        .gap(px(6.0))
+        .px(px(10.0))
+        .py(px(4.0))
+        .whitespace_nowrap()
+        .text_size(px(13.0))
+        .text_color(rgb(0xd8d8d8))
+        .child(div().flex_1().child("Rating"))
+        .child(step("down", "−", (value - 0.5).max(0.0)))
+        .child(div().w(px(24.0)).text_center().child(format!("{value}")))
+        .child(step("up", "+", (value + 0.5).min(5.0)))
+}
+
+fn card_menu(
+    item: &LibraryEntry,
+    rating: f32,
+    stores: &Stores,
+    right_bottom: (f32, f32),
+) -> impl IntoElement {
     let uid = item.uid.clone();
     let name = item.name.clone();
-    let close = {
+    let close: Rc<dyn Fn(&mut App)> = {
         let (stores, uid) = (stores.clone(), uid.clone());
-        std::rc::Rc::new(move |cx: &mut App| set_card_menu(&stores, &uid, false, cx))
-    };
-    let backdrop_close = close.clone();
-    let then_close = |f: Box<dyn Fn(&mut App)>| {
-        let close = close.clone();
-        move |cx: &mut App| {
-            close(cx);
-            f(cx);
-        }
+        Rc::new(move |cx: &mut App| set_card_menu(&stores, &uid, false, cx))
     };
     menu_shell(
-        backdrop_close,
+        format!("card-menu-{uid}"),
+        close,
         vec![
-            menu_item(
-                format!("refresh-{uid}").into(),
-                Icon::Refresh,
-                "Refresh",
-                false,
-                then_close(Box::new({
-                    let (stores, uid) = (stores.clone(), uid.clone());
-                    move |cx| refresh_comic(&stores, &uid, cx)
-                })),
-            )
-            .into_any_element(),
-            menu_item(
-                format!("download-{uid}").into(),
-                Icon::Download,
-                "Download",
-                false,
-                then_close(Box::new({
-                    let (stores, uid, name) = (stores.clone(), uid.clone(), name.clone());
-                    move |cx| download_comic(&stores, &uid, &name, cx)
-                })),
-            )
-            .into_any_element(),
-            menu_item(
-                format!("move-{uid}").into(),
-                Icon::Folder,
-                "Move",
-                false,
-                then_close(Box::new({
-                    let uid = uid.clone();
-                    move |cx| crate::ui::modals::open_move_file(cx, uid.clone())
-                })),
-            )
-            .into_any_element(),
-            menu_item(
-                format!("delete-{uid}").into(),
-                Icon::Trash,
-                "Delete",
-                true,
-                then_close(Box::new({
-                    let (stores, uid, name) = (stores.clone(), uid.clone(), name.clone());
-                    move |cx| confirm_delete(&stores, &uid, &name, cx)
-                })),
-            )
-            .into_any_element(),
+            MenuRow::Rating {
+                uid: uid.clone(),
+                value: rating,
+                on_set: set_rating(&uid, stores),
+            },
+            MenuRow::action(format!("refresh-{uid}"), Icon::Refresh, "Refresh", {
+                let (stores, uid) = (stores.clone(), uid.clone());
+                move |cx| refresh_comic(&stores, &uid, cx)
+            }),
+            MenuRow::action(format!("download-{uid}"), Icon::Download, "Download", {
+                let (stores, uid, name) = (stores.clone(), uid.clone(), name.clone());
+                move |cx| download_comic(&stores, &uid, &name, cx)
+            }),
+            MenuRow::action(format!("move-{uid}"), Icon::Folder, "Move", {
+                let uid = uid.clone();
+                move |cx| crate::ui::modals::open_move_file(cx, uid.clone())
+            }),
+            MenuRow::danger(format!("delete-{uid}"), Icon::Trash, "Delete", {
+                let (stores, uid) = (stores.clone(), uid.clone());
+                move |cx| confirm_delete(&stores, &uid, &name, cx)
+            }),
         ],
+        right_bottom,
     )
 }
 
 pub(crate) fn menu_shell(
-    close_on_backdrop: Rc<dyn Fn(&mut App)>,
-    items: Vec<AnyElement>,
+    key: String,
+    close: Rc<dyn Fn(&mut App)>,
+    rows: Vec<MenuRow>,
+    right_bottom: (f32, f32),
 ) -> impl IntoElement {
+    let backdrop_close = close.clone();
+    let item_close = close.clone();
+    let panel = move |restore: Restore| {
+        div()
+            .id("card-menu")
+            .absolute()
+            .right(px(right_bottom.0))
+            .bottom(px(right_bottom.1))
+            .min_w(px(170.0))
+            .occlude()
+            .flex()
+            .flex_col()
+            .p(px(4.0))
+            .rounded(px(theme::RADIUS_MD))
+            .border_1()
+            .border_color(rgba(0xffffff24))
+            .bg(theme::bg_panel())
+            .shadow_lg()
+            .children(rows.into_iter().map(|row| match row {
+                MenuRow::Action {
+                    id,
+                    glyph,
+                    label,
+                    danger,
+                    run,
+                } => {
+                    let (close, restore) = (item_close.clone(), restore.clone());
+                    menu_item(id, glyph, label, danger, move |window, cx| {
+                        close(cx);
+                        restore(window, cx);
+                        run(cx);
+                    })
+                    .into_any_element()
+                }
+                MenuRow::Rating { uid, value, on_set } => {
+                    rating_item(&uid, value, on_set).into_any_element()
+                }
+            }))
+    };
     div()
         .absolute()
         .top_0()
@@ -662,36 +751,22 @@ pub(crate) fn menu_shell(
                     .w(px(8000.0))
                     .h(px(8000.0))
                     .occlude()
-                    .on_mouse_down(MouseButton::Left, move |_, _, cx| close_on_backdrop(cx)),
+                    .on_mouse_down(MouseButton::Left, move |_, _, cx| backdrop_close(cx)),
             )
             .with_priority(1),
         )
-        .child(
-            deferred(
-                div()
-                    .absolute()
-                    .right(px(6.0))
-                    .bottom(px(38.0))
-                    .min_w(px(130.0))
-                    .occlude()
-                    .flex()
-                    .flex_col()
-                    .p(px(4.0))
-                    .rounded(px(6.0))
-                    .border_1()
-                    .border_color(rgba(0xffffff24))
-                    .bg(theme::bg_panel())
-                    .shadow_lg()
-                    .children(items),
-            )
-            .with_priority(2),
-        )
+        .child(deferred(Popup::new(key, close, panel)).with_priority(2))
 }
 
 pub struct CardEnv {
     pub stores: Stores,
     pub kind: ComicsType,
     pub drag_move: bool,
+}
+
+pub struct CardFocus {
+    pub handle: FocusHandle,
+    pub keyboard_within: bool,
 }
 
 /// One comic card of `col_w` px wide cell.
@@ -703,6 +778,7 @@ pub fn comic_card<V: EventEmitter<Navigate> + 'static>(
     env: &CardEnv,
     col_w: f32,
     fresh: bool,
+    focus: Option<&CardFocus>,
     cx: &mut Context<V>,
 ) -> AnyElement {
     let uid = item.uid.clone();
@@ -721,25 +797,36 @@ pub fn comic_card<V: EventEmitter<Navigate> + 'static>(
         cx.listener(move |_, _, _, cx| cx.emit(Navigate(Route::Reader { uid: uid.clone() })))
     };
 
+    // Enter and Space open the comic; a mouse click only does on the cover and title.
+    let open_key = {
+        let uid = uid.clone();
+        cx.listener(move |_, event: &ClickEvent, _, cx| {
+            if matches!(event, ClickEvent::Keyboard(_)) {
+                cx.emit(Navigate(Route::Reader { uid: uid.clone() }))
+            }
+        })
+    };
+    let keyboard_within = focus.is_some_and(|f| f.keyboard_within);
+    let menu_open = env.stores.prefs.read(cx).card_menu.as_deref() == Some(uid.as_str());
+
     let stores = env.stores.clone();
     let actions = detail.then(|| {
         div()
             .flex()
             .gap(px(5.0))
-            .when_hover_only(detail, &group)
-            .child(action_button(
-                format!("identify-{uid}").into(),
+            .child(icon_button(
+                format!("identify-{uid}"),
                 Icon::Wand,
-                info.identified,
+                tone(info.identified),
                 {
                     let uid = uid.clone();
                     move |cx| crate::ui::modals::open_identify(cx, uid.clone())
                 },
             ))
-            .child(action_button(
-                format!("read-{uid}").into(),
-                Icon::BookOpen,
-                is_read,
+            .child(icon_button(
+                format!("read-{uid}"),
+                Icon::Check,
+                tone(is_read),
                 {
                     let (stores, uid) = (stores.clone(), uid.clone());
                     move |cx| {
@@ -749,42 +836,22 @@ pub fn comic_card<V: EventEmitter<Navigate> + 'static>(
                     }
                 },
             ))
-            .child(action_button(
-                format!("refresh-{uid}").into(),
-                Icon::Refresh,
-                false,
-                {
-                    let (stores, uid) = (stores.clone(), uid.clone());
-                    move |cx| refresh_comic(&stores, &uid, cx)
-                },
-            ))
-            .child(action_button(
-                format!("download-{uid}").into(),
-                Icon::Download,
-                false,
-                {
-                    let (stores, uid, name) = (stores.clone(), uid.clone(), item.name.clone());
-                    move |cx| download_comic(&stores, &uid, &name, cx)
-                },
-            ))
-            .child(action_button(
-                format!("move-{uid}").into(),
-                Icon::Folder,
-                false,
-                {
-                    let uid = uid.clone();
-                    move |cx| crate::ui::modals::open_move_file(cx, uid.clone())
-                },
-            ))
-            .child(action_button(
-                format!("delete-{uid}").into(),
-                Icon::Trash,
-                false,
-                {
-                    let (stores, uid, name) = (stores.clone(), uid.clone(), item.name.clone());
-                    move |cx| confirm_delete(&stores, &uid, &name, cx)
-                },
-            ))
+            .child(
+                div()
+                    .relative()
+                    .child(icon_button(
+                        format!("more-{uid}"),
+                        Icon::Dots,
+                        tone(menu_open),
+                        {
+                            let (stores, uid) = (stores.clone(), uid.clone());
+                            move |cx| set_card_menu(&stores, &uid, !menu_open, cx)
+                        },
+                    ))
+                    .children(
+                        menu_open.then(|| card_menu(item, cache.rating, &env.stores, (0.0, 30.0))),
+                    ),
+            )
     });
 
     let title = title_text(item, info, env.kind);
@@ -800,7 +867,7 @@ pub fn comic_card<V: EventEmitter<Navigate> + 'static>(
         .overflow_hidden()
         .text_ellipsis()
         .text_color(theme::text())
-        .when_text_center(!detail)
+        .when(!detail, |s| s.text_center())
         .hover(|s| s.text_color(theme::accent()))
         .on_click(open)
         .child(title);
@@ -819,13 +886,13 @@ pub fn comic_card<V: EventEmitter<Navigate> + 'static>(
             .child(if info.loading {
                 div()
                     .text_size(px(11.0))
-                    .text_color(rgb(0x8f8f8f))
+                    .text_color(theme::text_subtle())
                     .child("Loading…")
                     .into_any_element()
             } else if comic.is_none() {
                 div()
                     .text_size(px(11.0))
-                    .text_color(rgb(0x8f8f8f))
+                    .text_color(theme::text_subtle())
                     .child("No information found.")
                     .into_any_element()
             } else {
@@ -841,8 +908,8 @@ pub fn comic_card<V: EventEmitter<Navigate> + 'static>(
                     .gap(px(3.0))
                     .children(source.map(|s| {
                         div()
-                            .text_size(px(9.0))
-                            .text_color(rgb(0x8a8a8a))
+                            .text_size(px(11.0))
+                            .text_color(theme::text_subtle())
                             .child(s.to_uppercase())
                     }))
                     .children(info_row("Comic", c.title.clone().unwrap_or_default()))
@@ -877,10 +944,12 @@ pub fn comic_card<V: EventEmitter<Navigate> + 'static>(
             .gap(px(16.0))
             .w(px(col_w))
             .p(px(PAD_DETAIL))
-            .rounded(px(14.0))
+            .rounded(px(theme::RADIUS_XL))
             .border_1()
             .border_color(rgba(0xffffff12))
             .bg(rgba(0xffffff0b))
+            .on_click(open_key)
+            .when_some(focus, |card, f| card.track_focus(&f.handle).focus_ringed())
             .child(
                 div()
                     .flex()
@@ -903,6 +972,7 @@ pub fn comic_card<V: EventEmitter<Navigate> + 'static>(
                                 cache.rating,
                                 &group,
                                 fresh,
+                                false,
                             )),
                     )
                     .child(read_bar(read_per)),
@@ -933,7 +1003,6 @@ pub fn comic_card<V: EventEmitter<Navigate> + 'static>(
 
     let card_w = col_w.min(COVER_MAX_CARD_W);
     let inner_w = card_w - PAD_COVER * 2.0;
-    let menu_open = env.stores.prefs.read(cx).card_menu.as_deref() == Some(uid.as_str());
     div()
         .w(px(col_w))
         .flex()
@@ -947,9 +1016,14 @@ pub fn comic_card<V: EventEmitter<Navigate> + 'static>(
                 .items_center()
                 .gap(px(6.0))
                 .w(px(card_w))
-                .p(px(PAD_COVER))
-                .rounded(px(10.0))
+                // The border carries the focus ring, so it comes out of the padding.
+                .p(px(PAD_COVER - 1.0))
+                .border_1()
+                .border_color(gpui::transparent_black())
+                .rounded(px(theme::RADIUS_LG))
                 .group_hover(group.clone(), |s| s.bg(rgba(0xffffff0b)))
+                .on_click(open_key)
+                .when_some(focus, |card, f| card.track_focus(&f.handle).focus_ringed())
                 .child(
                     div()
                         .relative()
@@ -968,6 +1042,7 @@ pub fn comic_card<V: EventEmitter<Navigate> + 'static>(
                                     cache.rating,
                                     &group,
                                     fresh,
+                                    menu_open || keyboard_within,
                                 )),
                         )
                         .child(cover_overlay(
@@ -976,10 +1051,14 @@ pub fn comic_card<V: EventEmitter<Navigate> + 'static>(
                             is_read,
                             cache.rating,
                             menu_open,
+                            keyboard_within,
                             &group,
                             &env.stores,
                         ))
-                        .children(menu_open.then(|| cover_menu(item, &env.stores))),
+                        .children(
+                            menu_open
+                                .then(|| card_menu(item, cache.rating, &env.stores, (6.0, 38.0))),
+                        ),
                 )
                 .child(read_bar(read_per))
                 .child(div().w_full().min_w_0().mt(px(2.0)).child(title_el))
@@ -1075,35 +1154,4 @@ fn confirm_delete(stores: &Stores, uid: &str, name: &str, cx: &mut App) {
             }
         },
     );
-}
-
-trait CardStyle: Sized {
-    fn when_hover_only(self, detail: bool, group: &SharedString) -> Self;
-    fn when_text_center(self, center: bool) -> Self;
-}
-
-impl CardStyle for gpui::Div {
-    /// Cover-mode actions only appear while the card is hovered; detail mode always shows them.
-    fn when_hover_only(self, detail: bool, group: &SharedString) -> Self {
-        if detail {
-            self
-        } else {
-            self.opacity(0.0)
-                .group_hover(group.clone(), |s| s.opacity(1.0))
-        }
-    }
-
-    fn when_text_center(self, center: bool) -> Self {
-        if center { self.text_center() } else { self }
-    }
-}
-
-impl CardStyle for gpui::Stateful<gpui::Div> {
-    fn when_hover_only(self, _: bool, _: &SharedString) -> Self {
-        self
-    }
-
-    fn when_text_center(self, center: bool) -> Self {
-        if center { self.text_center() } else { self }
-    }
 }

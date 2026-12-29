@@ -141,7 +141,8 @@ impl Render for ConfirmHost {
         let Some(p) = &self.pending else {
             return div().into_any_element();
         };
-        if !self.focus.is_focused(window) {
+        // Its buttons can hold focus too.
+        if !self.focus.contains_focused(window, cx) {
             window.focus(&self.focus, cx);
         }
         let (dont_ask, leaving) = (p.dont_ask, p.leaving);
