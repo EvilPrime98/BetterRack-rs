@@ -9,9 +9,8 @@ use crate::state::Stores;
 use crate::state::pull_list::keyword_from_title;
 use crate::state::store::{CardState, display_date, post_key};
 use crate::state::thumbnails::Thumb;
-use crate::ui::components::comic_card::{
-    COVER_MAX_CARD_W, CardEnv, PAD_COVER, action_button, comic_card,
-};
+use crate::ui::components::button::icon_button;
+use crate::ui::components::comic_card::{COVER_MAX_CARD_W, CardEnv, PAD_COVER, comic_card, tone};
 use crate::ui::icons::{Icon, icon};
 use crate::ui::{theme, toast};
 
@@ -49,7 +48,7 @@ fn downloaded_comic<V: gpui::EventEmitter<Navigate> + 'static>(
         stores: stores.clone(),
         kind: ComicsType::Cover,
     };
-    let card = comic_card(&item, &info, thumb, cache, &env, col_w, fresh, cx);
+    let card = comic_card(&item, &info, thumb, cache, &env, col_w, fresh, None, cx);
     let cover_left = (col_w - col_w.min(COVER_MAX_CARD_W)) / 2.0 + PAD_COVER;
     Some(
         div()
@@ -74,10 +73,10 @@ fn downloaded_comic<V: gpui::EventEmitter<Navigate> + 'static>(
 
 fn pull_button(post: &StorePost, stores: &Stores, cx: &gpui::App) -> impl IntoElement {
     let followed = stores.pull_list.read(cx).follows(&post.title);
-    let id = format!("store-pull-{}", post_key(post)).into();
+    let id = format!("store-pull-{}", post_key(post));
     let title = post.title.clone();
     let stores = stores.clone();
-    action_button(id, Icon::Pin, followed, move |cx| {
+    icon_button(id, Icon::Pin, tone(followed), move |cx| {
         follow_series(&stores, &title, cx)
     })
 }
@@ -93,10 +92,10 @@ fn download_more_button(post: &StorePost, stores: &Stores, cx: &gpui::App) -> im
     };
     let post = post.clone();
     let stores = stores.clone();
-    action_button(
-        format!("store-more-{key}").into(),
+    icon_button(
+        format!("store-more-{key}"),
         glyph,
-        active,
+        tone(active),
         move |cx| stores.store.update(cx, |s, cx| s.download(&post, cx)),
     )
 }
@@ -200,10 +199,10 @@ fn plain_store_card<V: 'static>(
             })
     };
     let bookmarked = stores.bookmarks.read(cx).contains(&key);
-    let bookmark = action_button(
-        format!("store-bm-{key}").into(),
+    let bookmark = icon_button(
+        format!("store-bm-{key}"),
         Icon::Bookmark,
-        bookmarked,
+        tone(bookmarked),
         {
             let post = post.clone();
             let stores = stores.clone();
@@ -291,7 +290,7 @@ fn plain_store_card<V: 'static>(
                 .text_center()
                 .text_size(px(10.0))
                 .font_family(theme::FONT_MONO)
-                .text_color(rgb(0x808080))
+                .text_color(theme::text_subtle())
                 .child(
                     post.upload_date
                         .as_deref()

@@ -2,15 +2,17 @@
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, Context, EventEmitter, InteractiveElement, IntoElement, MouseButton, ParentElement,
+    AnyElement, Context, EventEmitter, InteractiveElement, IntoElement, ParentElement,
     SharedString, StatefulInteractiveElement, Styled, div, px, rgb, rgba,
 };
 
 use crate::model::{ComicsType, LibraryEntry};
 use crate::route::{Navigate, Route};
 use crate::state::Stores;
-use crate::ui::components::comic_card::{COVER_MAX_CARD_W, COVER_RATIO, swallow_mouse_down};
+use crate::ui::components::button::{IconTone, icon_button};
+use crate::ui::components::comic_card::{COVER_MAX_CARD_W, COVER_RATIO, CardFocus, FOLDER_TILE};
 use crate::ui::components::drag_move::{draggable, drop_target};
+use crate::ui::components::focus::KeyboardFocus as _;
 use crate::ui::confirm::{self, ConfirmOptions};
 use crate::ui::icons::{Icon, icon};
 use crate::ui::text::capitalize_words;
@@ -22,6 +24,7 @@ pub fn folder_card<V: EventEmitter<Navigate> + 'static>(
     stores: &Stores,
     col_w: f32,
     drag_move: bool,
+    focus: &CardFocus,
     cx: &mut Context<V>,
 ) -> AnyElement {
     let uid = item.uid.clone();
@@ -55,30 +58,12 @@ pub fn folder_card<V: EventEmitter<Navigate> + 'static>(
             );
         }
     };
-    let delete_button = div()
-        .id(SharedString::from(format!("folder-delete-{uid}")))
-        .flex()
-        .items_center()
-        .justify_center()
-        .size(px(24.0))
-        .rounded_full()
-        .border_1()
-        .border_color(rgba(0xffffff1f))
-        .bg(rgba(0x121212bf))
-        .text_color(theme::text())
-        .cursor_pointer()
-        .hover(|s| {
-            s.bg(rgba(0xe85d5d2e))
-                .border_color(rgba(0xe85d5d73))
-                .text_color(rgb(0xe85d5d))
-        })
-        // Keeps a press on the button from starting a card drag.
-        .on_mouse_down(MouseButton::Left, swallow_mouse_down)
-        .on_click(move |_, _, cx| {
-            cx.stop_propagation();
-            delete(cx)
-        })
-        .child(icon(Icon::Trash, px(13.0)).text_color(theme::text()));
+    let delete_button = icon_button(
+        format!("folder-delete-{uid}"),
+        Icon::Trash,
+        IconTone::Danger,
+        delete,
+    );
 
     let group: SharedString = format!("folder-{uid}").into();
 
@@ -94,23 +79,25 @@ pub fn folder_card<V: EventEmitter<Navigate> + 'static>(
                     .gap(px(14.0))
                     .w_full()
                     .p(px(14.0))
-                    .rounded(px(14.0))
+                    .rounded(px(theme::RADIUS_XL))
                     .border_1()
                     .border_color(rgba(0xffffff12))
                     .bg(rgba(0xffffff0b))
                     .cursor_pointer()
                     .hover(|s| s.bg(rgba(0xffffff12)))
+                    .track_focus(&focus.handle)
+                    .focus_ringed()
                     .on_click(open)
                     .child(
                         div()
                             .flex()
                             .items_center()
                             .justify_center()
-                            .size(px(76.0))
+                            .size(px(FOLDER_TILE))
                             .flex_none()
                             .rounded(px(12.0))
                             .border_1()
-                            .border_color(rgba(0xffffff0f))
+                            .border_color(theme::wash())
                             .bg(rgb(0x202020))
                             .text_color(theme::accent())
                             .child(icon(Icon::Folder, px(34.0)).text_color(theme::accent())),
@@ -124,7 +111,7 @@ pub fn folder_card<V: EventEmitter<Navigate> + 'static>(
                             .gap(px(4.0))
                             .child(
                                 div()
-                                    .text_size(px(9.0))
+                                    .text_size(px(11.0))
                                     .font_weight(gpui::FontWeight::BOLD)
                                     .text_color(theme::accent())
                                     .child("FOLDER"),
@@ -138,7 +125,7 @@ pub fn folder_card<V: EventEmitter<Navigate> + 'static>(
                             ),
                     )
                     .child(delete_button)
-                    .child(icon(Icon::ChevronDown, px(14.0)).text_color(rgb(0x666666)))
+                    .child(icon(Icon::ChevronRight, px(14.0)).text_color(rgb(0x666666)))
                     .when(drag_move, |card| {
                         drop_target(draggable(card, item, None), &uid, stores)
                     }),
@@ -163,8 +150,10 @@ pub fn folder_card<V: EventEmitter<Navigate> + 'static>(
                 .p(px(9.0))
                 .border_1()
                 .border_color(rgba(0x00000000))
-                .rounded(px(10.0))
+                .rounded(px(theme::RADIUS_LG))
                 .cursor_pointer()
+                .track_focus(&focus.handle)
+                .focus_ringed()
                 .on_click(open)
                 .child(
                     div()
@@ -187,6 +176,8 @@ pub fn folder_card<V: EventEmitter<Navigate> + 'static>(
                                 .w_full()
                                 .text_center()
                                 .line_clamp(3)
+                                .text_size(px(13.0))
+                                .font_weight(gpui::FontWeight::SEMIBOLD)
                                 .child(capitalize_words(&item.name)),
                         )
                         .child(
@@ -194,7 +185,7 @@ pub fn folder_card<V: EventEmitter<Navigate> + 'static>(
                                 .absolute()
                                 .top(px(6.0))
                                 .right(px(6.0))
-                                .opacity(0.0)
+                                .opacity(if focus.keyboard_within { 1.0 } else { 0.0 })
                                 .group_hover(group, |s| s.opacity(1.0))
                                 .child(delete_button),
                         ),

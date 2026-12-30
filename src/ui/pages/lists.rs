@@ -25,7 +25,9 @@ use crate::ui::components::items_grid::{
     GridCell, GridScroll, PAGE_PAD_X, available_width, items_grid,
 };
 use crate::ui::icons::{Icon, icon};
-use crate::ui::pages::common::{back_button, counter, header_bar, note, summary, view_controls};
+use crate::ui::pages::common::{
+    NoteAction, back_button, counter, header_bar, note, show_all, summary, view_controls,
+};
 use crate::ui::theme;
 
 #[derive(Debug, Clone)]
@@ -332,7 +334,7 @@ impl Render for ListPage {
                         .border_color(gpui::rgba(0xffffff24))
                         .text_size(px(12.0))
                         .cursor_pointer()
-                        .hover(|s| s.bg(gpui::rgba(0xffffff0f)))
+                        .hover(|s| s.bg(theme::wash()))
                         .on_click(cx.listener(|_, _, _, cx| {
                             cx.emit(Navigate(Route::Filtered {
                                 writer: String::new(),
@@ -387,13 +389,33 @@ impl Render for ListPage {
         let _ = FilterOption::Alphabetically;
 
         let body = match &self.load {
-            Load::Loading => note(match self.source {
-                Source::Reading => "Loading comics in progress…",
-                _ => "Loading recently added comics…",
-            })
+            Load::Loading => note(
+                match self.source {
+                    Source::Reading => "Loading comics in progress…",
+                    _ => "Loading recently added comics…",
+                },
+                None,
+            )
             .into_any_element(),
-            Load::Failed(msg) => note(msg.clone()).into_any_element(),
-            Load::Ready if visible.is_empty() => note(empty_text).into_any_element(),
+            Load::Failed(msg) => {
+                let page = cx.entity();
+                let retry: NoteAction = (
+                    "Retry",
+                    Box::new(move |cx| page.update(cx, |this, cx| this.fetch(cx))),
+                );
+                note(msg.clone(), Some(retry)).into_any_element()
+            }
+            Load::Ready if visible.is_empty() => {
+                if read_filter != ReadFilter::All && !items.is_empty() {
+                    note(
+                        "No comics match this filter.",
+                        Some(show_all(&self.stores.prefs)),
+                    )
+                    .into_any_element()
+                } else {
+                    note(empty_text, None).into_any_element()
+                }
+            }
             Load::Ready => {
                 let avail = available_width(window, sidebar_docked);
                 items_grid(

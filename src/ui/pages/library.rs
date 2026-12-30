@@ -8,8 +8,8 @@
 use std::rc::Rc;
 
 use gpui::{
-    AnimationExt as _, Context, EventEmitter, InteractiveElement, IntoElement, ParentElement,
-    Render, StatefulInteractiveElement, Styled, Window, div, prelude::*, px, rgb,
+    AnimationExt as _, Context, EventEmitter, IntoElement, ParentElement, Render, Styled, Window,
+    div, prelude::*, px,
 };
 
 use crate::model::{FilterOption, LibraryEntry, ReadFilter, StoreBookmark};
@@ -20,8 +20,10 @@ use crate::ui::components::items_grid::{
     GridScroll, PAGE_PAD_X, available_width, items_grid, merge_bookmarks,
 };
 use crate::ui::components::smooth_scroll::{SmoothScroll, wheel_capture};
-use crate::ui::icons::{Icon, icon};
-use crate::ui::pages::common::{actions_menu, note, prefs_dropdown, view_controls};
+use crate::ui::pages::common::{
+    NoteAction, actions_menu, back_button, counter, header_bar, note, prefs_dropdown, show_all,
+    view_controls,
+};
 use crate::ui::text::capitalize_words;
 use crate::ui::theme;
 
@@ -157,12 +159,17 @@ impl Render for LibraryPage {
         // Folders always show; comics only when they pass the read filter.
         let visible = self.visible_items(&base, read_filter, cx);
 
-        let (loading, title) = {
+        let (loading, failed, searching, title) = {
             let lib = self.stores.library.read(cx);
-            (lib.loading(), lib.title_for(self.uid.as_deref()))
+            (
+                lib.loading(),
+                lib.load_failed,
+                !lib.search_query.trim().is_empty(),
+                lib.title_for(self.uid.as_deref()),
+            )
         };
         let bookmarks = Rc::new(self.bookmarks_here(read_filter, cx));
-        let count = visible.len() + bookmarks.len();
+        let count = visible.iter().filter(|&&ix| !base[ix].did).count();
 
         let unread: Vec<String> = {
             let comics = self.stores.comics.read(cx);
@@ -175,141 +182,132 @@ impl Render for LibraryPage {
         let has_subfolders = base.iter().any(|i| i.did);
         let flatten_uid = self.uid.clone();
         let has_uid = self.uid.is_some();
-        let header = div()
+        let left = div()
             .flex()
-            .flex_none()
+            .items_center()
+            .gap(px(10.0))
+            .when(has_uid, |s| {
+                s.child(back_button(
+                    "page-back",
+                    cx.listener(|_, _, _, cx| cx.emit(GoBack)),
+                ))
+            })
+            .child(
+                div()
+                    .max_w(px(260.0))
+                    .truncate()
+                    .text_size(px(theme::TITLE_SIZE))
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .child(capitalize_words(&title)),
+            )
+            .child(counter(count));
+        let right = div()
+            .flex()
             .flex_wrap()
             .items_center()
-            .justify_between()
-            .gap_y(px(10.0))
-            .px(px(PAGE_PAD_X))
-            .pt(px(14.0))
-            .pb(px(18.0))
-            .border_b_1()
-            .border_color(theme::border_subtle())
-            .bg(theme::bg_app())
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(10.0))
-                    .when(has_uid, |s| {
-                        s.child(
-                            div()
-                                .id("page-back")
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .size(px(34.0))
-                                .rounded(px(4.0))
-                                .border_1()
-                                .border_color(theme::border_subtle())
-                                .bg(theme::bg_panel())
-                                .cursor_pointer()
-                                .hover(|s| s.bg(rgb(0x2a2a2a)))
-                                .on_click(cx.listener(|_, _, _, cx| cx.emit(GoBack)))
-                                .child(icon(Icon::ArrowLeft, px(16.0)).text_color(theme::text())),
-                        )
-                    })
-                    .child(
-                        div()
-                            .max_w(px(260.0))
-                            .truncate()
-                            .text_size(px(15.0))
-                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .child(capitalize_words(&title)),
-                    )
-                    .child(prefs_dropdown(
-                        "sort",
-                        [
-                            FilterOption::Alphabetically,
-                            FilterOption::CreationDate,
-                            FilterOption::ReleaseDate,
-                        ]
-                        .map(|v| (v, v.label())),
-                        sort,
-                        false,
-                        &self.stores.prefs,
-                        cx,
-                        |p, v, cx| p.update(cx, |p| p.filter = v),
-                    ))
-                    .child(
-                        div()
-                            .text_size(px(12.0))
-                            .text_color(rgb(0x9a9a9a))
-                            .child(format!("{count} Comics")),
-                    ),
-            )
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(10.0))
-                    .child(actions_menu(
-                        "actions",
-                        "Actions",
-                        vec![
-                            (
-                                "New folder",
-                                true,
-                                Rc::new({
-                                    let parent = self.uid.clone();
-                                    move |cx: &mut gpui::App| {
-                                        crate::ui::modals::open_new_folder(cx, parent.clone())
-                                    }
-                                }) as Rc<dyn Fn(&mut gpui::App)>,
-                            ),
-                            (
-                                "Mark entire folder as read",
-                                !unread.is_empty(),
-                                Rc::new(move |cx: &mut gpui::App| {
-                                    crate::ui::modals::open_mark_folder_read(cx, unread.clone())
-                                }) as Rc<dyn Fn(&mut gpui::App)>,
-                            ),
-                            (
-                                "Flatten folder",
-                                has_subfolders,
-                                Rc::new(move |cx: &mut gpui::App| {
-                                    let (comics, folders) = cx
-                                        .try_global::<Stores>()
-                                        .map(|s| {
-                                            s.library
-                                                .read(cx)
-                                                .flatten_counts(flatten_uid.as_deref())
-                                        })
-                                        .unwrap_or_default();
-                                    crate::ui::modals::open_flatten_folder(
-                                        cx,
-                                        flatten_uid.clone(),
-                                        comics,
-                                        folders,
-                                    )
-                                }) as Rc<dyn Fn(&mut gpui::App)>,
-                            ),
-                        ],
-                        &self.stores.prefs,
-                        cx,
-                    ))
-                    .child(view_controls(
-                        read_filter,
-                        kind,
+            .gap(px(10.0))
+            .child(actions_menu(
+                "actions",
+                "Actions",
+                vec![
+                    (
+                        "New folder",
                         true,
-                        &self.stores.prefs,
-                        cx,
-                    )),
-            );
+                        Rc::new({
+                            let parent = self.uid.clone();
+                            move |cx: &mut gpui::App| {
+                                crate::ui::modals::open_new_folder(cx, parent.clone())
+                            }
+                        }) as Rc<dyn Fn(&mut gpui::App)>,
+                    ),
+                    (
+                        "Mark entire folder as read",
+                        !unread.is_empty(),
+                        Rc::new(move |cx: &mut gpui::App| {
+                            crate::ui::modals::open_mark_folder_read(cx, unread.clone())
+                        }) as Rc<dyn Fn(&mut gpui::App)>,
+                    ),
+                    (
+                        "Flatten folder",
+                        has_subfolders,
+                        Rc::new(move |cx: &mut gpui::App| {
+                            let (comics, folders) = cx
+                                .try_global::<Stores>()
+                                .map(|s| s.library.read(cx).flatten_counts(flatten_uid.as_deref()))
+                                .unwrap_or_default();
+                            crate::ui::modals::open_flatten_folder(
+                                cx,
+                                flatten_uid.clone(),
+                                comics,
+                                folders,
+                            )
+                        }) as Rc<dyn Fn(&mut gpui::App)>,
+                    ),
+                ],
+                &self.stores.prefs,
+                cx,
+            ))
+            .child(prefs_dropdown(
+                "sort",
+                Some("Sort"),
+                [
+                    FilterOption::Alphabetically,
+                    FilterOption::CreationDate,
+                    FilterOption::ReleaseDate,
+                ]
+                .map(|v| (v, v.label())),
+                sort,
+                true,
+                &self.stores.prefs,
+                cx,
+                |p, v, cx| p.update(cx, |p| p.filter = v),
+            ))
+            .child(view_controls(
+                read_filter,
+                kind,
+                true,
+                &self.stores.prefs,
+                cx,
+            ));
+        let header = header_bar(left, right);
 
         // Series view's root folders are virtual groups, which the server cannot move into.
         let drag_move =
             self.stores.library.read(cx).structure == crate::model::LibraryStructure::Folders;
 
         let body = if visible.is_empty() && bookmarks.is_empty() {
-            let msg = if loading && base.is_empty() {
-                "Loading library…"
+            let filtered = !base.is_empty()
+                || (read_filter != ReadFilter::All
+                    && !self.bookmarks_here(ReadFilter::All, cx).is_empty());
+            let (msg, action): (&str, Option<NoteAction>) = if base.is_empty() && loading {
+                ("Loading library…", None)
+            } else if base.is_empty() && failed {
+                let library = self.stores.library.clone();
+                (
+                    "The library could not be loaded.",
+                    Some((
+                        "Retry",
+                        Box::new(move |cx| library.update(cx, |s, cx| s.reload(cx))),
+                    )),
+                )
+            } else if filtered {
+                (
+                    "No comics match this filter.",
+                    Some(show_all(&self.stores.prefs)),
+                )
+            } else if searching {
+                ("No items match your search.", None)
             } else {
-                "No items to show."
+                let parent = self.uid.clone();
+                (
+                    "This folder is empty.",
+                    Some((
+                        "New folder",
+                        Box::new(move |cx| crate::ui::modals::open_new_folder(cx, parent.clone())),
+                    )),
+                )
             };
-            note(msg).into_any_element()
+            note(msg, action).into_any_element()
         } else {
             let avail = available_width(window, sidebar_docked);
             div()

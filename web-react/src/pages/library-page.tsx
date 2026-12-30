@@ -14,6 +14,8 @@ import { matchesReadFilter, useReadTypesContext } from '@/context/ReadTypesConte
 import { useComicCacheStore } from '@/stores/comicCache.store';
 import { useBookmarksStore } from '@/stores/bookmarks.store';
 import { bookmarksInFolder } from '@/lib/bookmarks';
+import { EmptyNote, FilteredOutNote } from '@/components/empty-note/empty-note';
+import { useNewFolderModalContext } from '@/context/NewFolderModalContext.hooks';
 
 export function LibraryPage() {
     const { uid } = useParams<{ uid?: string }>();
@@ -21,6 +23,8 @@ export function LibraryPage() {
     const search = searchParams.get('search');
     const groups = useLibraryStore((s) => s.groups);
     const searchQuery = useLibraryStore((s) => s.searchQuery);
+    const loadState = useLibraryStore((s) => s.loadState);
+    const { openNewFolderModal } = useNewFolderModalContext();
     const comicsType = useComicsTypeStore((s) => s.type);
     const setTitle = useDocumentTitleStore((s) => s.setTitle);
     const comicContainerRef = useRef<HTMLElement>(null);
@@ -46,37 +50,66 @@ export function LibraryPage() {
 
     const structure = useLibraryStore((s) => s.structure);
     const allBookmarks = useBookmarksStore((s) => s.items);
-    const bookmarks = useMemo(() => {
+    const bookmarksHere = useMemo(() => {
         if (structure !== 'folders') return [];
         const query = searchQuery.trim().toLowerCase();
         return bookmarksInFolder(allBookmarks, uid).filter(
-            (b) =>
-                matchesReadFilter(readFilter, b.read ? 100 : 0) &&
-                (!query || b.title.toLowerCase().includes(query)),
+            (b) => !query || b.title.toLowerCase().includes(query),
         );
-    }, [allBookmarks, structure, uid, searchQuery, readFilter]);
+    }, [allBookmarks, structure, uid, searchQuery]);
+    const bookmarks = useMemo(
+        () => bookmarksHere.filter((b) => matchesReadFilter(readFilter, b.read ? 100 : 0)),
+        [bookmarksHere, readFilter],
+    );
 
-    const visibleCount = useComicCacheStore(
+    const comicCount = useComicCacheStore(
         (s) =>
-            bookmarks.length +
             items.filter(
                 (item) =>
-                    item.did || matchesReadFilter(readFilter, s.cache[item.uid]?.readPer || 0),
+                    !item.did && matchesReadFilter(readFilter, s.cache[item.uid]?.readPer || 0),
             ).length,
     );
-    const hasVisibleItems = visibleCount > 0;
+    const hasSubfolders = items.some((i) => i.did);
+    const hasVisibleItems = hasSubfolders || bookmarks.length > 0 || comicCount > 0;
 
     useEffect(() => {
         setTitle('Library');
     }, [setTitle]);
 
     useEffect(() => {
-        useLibraryStore.getState().fetchLibrary();
+        // The page shows a failed load itself.
+        useLibraryStore.getState().fetchLibrary().catch(console.error);
         comicContainerRef.current?.scrollTo(0, 0);
     }, [uid]);
 
     if (search) {
         return <SearchPage search={search} />;
+    }
+
+    function emptyNote() {
+        const nothingHere = items.length === 0;
+        if (nothingHere && loadState === 'loading')
+            return <EmptyNote className={styles.empty}>Loading library…</EmptyNote>;
+        if (nothingHere && loadState === 'failed') {
+            const retry = () => useLibraryStore.getState().fetchLibrary().catch(console.error);
+            return (
+                <EmptyNote className={styles.empty} action={{ label: 'Retry', run: retry }}>
+                    The library could not be loaded.
+                </EmptyNote>
+            );
+        }
+        if (!nothingHere || bookmarksHere.length > 0)
+            return <FilteredOutNote className={styles.empty} />;
+        if (searchQuery.trim())
+            return <EmptyNote className={styles.empty}>No items match your search.</EmptyNote>;
+        return (
+            <EmptyNote
+                className={styles.empty}
+                action={{ label: 'New folder', run: () => openNewFolderModal(uid) }}
+            >
+                This folder is empty.
+            </EmptyNote>
+        );
     }
 
     return (
@@ -85,14 +118,14 @@ export function LibraryPage() {
                 <PageHeader
                     uid={uid}
                     comicUids={items.filter((i) => !i.did).map((i) => i.uid)}
-                    hasSubfolders={items.some((i) => i.did)}
-                    count={visibleCount}
+                    hasSubfolders={hasSubfolders}
+                    count={comicCount}
                     sort={sort}
                     setSort={setSort}
                 />
 
                 {!hasVisibleItems ? (
-                    <p className={styles.empty}>No items to show.</p>
+                    emptyNote()
                 ) : (
                     <section
                         ref={comicContainerRef}

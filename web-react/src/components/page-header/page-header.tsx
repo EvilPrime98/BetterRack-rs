@@ -102,7 +102,7 @@ export function PageHeader({
                 <h1 className={styles.title} title={title}>
                     {title}
                 </h1>
-                <ItemCounter className={styles.counter} count={count} label="Comics" />
+                <ItemCounter className={styles.counter} count={count} />
             </div>
             <ViewMenu>
                 Sort

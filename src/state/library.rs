@@ -50,6 +50,7 @@ pub struct LibraryStore {
     pub groups: Vec<LibraryGroup>,
     pub structure: LibraryStructure,
     pub search_query: String,
+    pub load_failed: bool,
     /// Broadcast for views that keep their own snapshot (Recent/Reading): each delete bumps the
     /// counter so repeated deletes of the same uid stay distinct.
     pub last_deleted: Option<(u64, String)>,
@@ -169,6 +170,7 @@ impl LibraryStore {
             if slot.in_flight == Some(generation) {
                 slot.in_flight = None;
             }
+            s.load_failed = result.is_err();
             if let Ok(groups) = &result {
                 if generation == s.generation {
                     slot.data = Some((groups.clone(), Instant::now()));

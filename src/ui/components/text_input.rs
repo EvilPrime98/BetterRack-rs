@@ -42,7 +42,7 @@ impl TextInput {
             caret: 0,
             anchor: None,
             placeholder: placeholder.into(),
-            focus: cx.focus_handle(),
+            focus: cx.focus_handle().tab_stop(true),
             text_bounds: Rc::default(),
         }
     }

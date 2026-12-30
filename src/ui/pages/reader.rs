@@ -941,6 +941,10 @@ impl ReaderPage {
             cx.stop_propagation();
             return;
         }
+        // Space on a focused control presses it rather than scrolling.
+        if key == "space" && !self.focus.is_focused(window) {
+            return;
+        }
         let page_px = self.viewer_h * 0.9;
         let horizontal = self.mode != ReadingMode::Vertical;
         let double_page = self.mode == ReadingMode::DoublePage;
@@ -976,7 +980,6 @@ impl ReaderPage {
             }
             _ => return,
         }
-        let _ = window;
         cx.stop_propagation();
     }
 }
@@ -1108,6 +1111,7 @@ impl ReaderPage {
             )
             .child(prefs_dropdown(
                 "reading-mode",
+                None,
                 [
                     ReadingMode::Vertical,
                     ReadingMode::Horizontal,

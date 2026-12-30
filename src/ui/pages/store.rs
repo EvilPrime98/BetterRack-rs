@@ -146,7 +146,7 @@ impl Render for StorePage {
                 .child(
                     div()
                         .text_size(px(13.0))
-                        .text_color(rgb(0x9a9a9a))
+                        .text_color(theme::text_subtle())
                         .child("The store source is not configured. Set it in Settings to browse and download comics."),
                 )
                 .child(button(
@@ -164,7 +164,7 @@ impl Render for StorePage {
             };
             div()
                 .text_size(px(13.0))
-                .text_color(rgb(0x808080))
+                .text_color(theme::text_subtle())
                 .child(text)
                 .into_any_element()
         } else {
@@ -240,7 +240,7 @@ impl Render for StorePage {
             .pt(px(24.0))
             .child(
                 div()
-                    .text_size(px(20.0))
+                    .text_size(px(theme::TITLE_SIZE))
                     .font_weight(gpui::FontWeight::SEMIBOLD)
                     .text_color(rgb(0xf2f2f2))
                     .child("Store"),
@@ -263,7 +263,7 @@ fn footer_note(text: &'static str) -> impl IntoElement {
         .py(px(8.0))
         .text_center()
         .text_size(px(12.0))
-        .text_color(rgb(0x808080))
+        .text_color(theme::text_subtle())
         .child(text)
 }
 

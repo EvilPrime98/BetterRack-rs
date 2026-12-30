@@ -3,21 +3,22 @@
 //! `uniform_list` builds only the visible rows. "Scrolled into view" is therefore "built", which is
 //! where covers and lazy identification are requested.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, Context, EventEmitter, IntoElement, ListAlignment, ListState, Styled, Window, list,
-    px,
+    AnyElement, App, Context, EventEmitter, FocusHandle, IntoElement, ListAlignment, ListState,
+    ParentElement, SharedString, Styled, Window, div, list, px,
 };
 
 use crate::model::{ComicsType, FilterOption, LibraryEntry, StoreBookmark};
 use crate::route::Navigate;
 use crate::state::Stores;
 use crate::ui::components::bookmark_card::{self, bookmark_card};
-use crate::ui::components::comic_card::{CardEnv, card_height, comic_card};
+use crate::ui::components::comic_card::{CardEnv, CardFocus, PAD_COVER, card_height, comic_card};
 use crate::ui::components::folder_card::folder_card;
 use crate::ui::theme;
 
@@ -52,6 +53,9 @@ pub struct GridScroll {
     state: ListState,
     shape: Rc<Cell<u64>>,
     hash_cache: Rc<Cell<Option<(HashKey, u64)>>>,
+    /// Focus handles of the cards built so far; a card keeps its handle while it scrolls away.
+    cards: Rc<RefCell<HashMap<SharedString, FocusHandle>>>,
+    last_focus_row: Rc<Cell<usize>>,
 }
 
 type HashKey = (usize, usize, usize, usize, usize, u32, bool, usize);
@@ -62,11 +66,49 @@ impl GridScroll {
             state: ListState::new(0, ListAlignment::Top, px(600.0)),
             shape: Rc::new(Cell::new(0)),
             hash_cache: Rc::new(Cell::new(None)),
+            cards: Rc::default(),
+            last_focus_row: Rc::default(),
         }
     }
 
     pub fn scroll_by(&self, dy: f32) {
         self.state.scroll_by(px(dy));
+    }
+
+    fn card_focus(&self, key: String, tab_stop: bool, window: &Window, cx: &mut App) -> CardFocus {
+        let handle = self
+            .cards
+            .borrow_mut()
+            .entry(key.into())
+            .or_insert_with(|| cx.focus_handle().tab_stop(tab_stop))
+            .clone();
+        let keyboard_within =
+            window.last_input_was_keyboard() && handle.contains_focused(window, cx);
+        CardFocus {
+            handle,
+            keyboard_within,
+        }
+    }
+
+    /// Only painted cards are tab stops, so follow the keyboard with the next row in the direction
+    /// it is moving; otherwise Tab would stop at the edge of the window.
+    fn follow_focus(&self, row: usize, rows: usize, window: &mut Window) {
+        let last = self.last_focus_row.replace(row);
+        if last == row {
+            return;
+        }
+        let ahead = if row > last {
+            (row + 1).min(rows.saturating_sub(1))
+        } else {
+            row.saturating_sub(1)
+        };
+        let state = self.state.clone();
+        // The list is borrowed while it builds its rows.
+        window.on_next_frame(move |window, _| {
+            state.scroll_to_reveal_item(ahead);
+            state.scroll_to_reveal_item(row);
+            window.refresh();
+        });
     }
 
     /// Re-measure from scratch when the row structure changes, keeping the scroll position.
@@ -151,7 +193,13 @@ pub fn items_grid<V: EventEmitter<Navigate> + 'static>(
     drag_move: bool,
     cx: &mut Context<V>,
 ) -> AnyElement {
-    let (cols, col_w, gap_x, gap_y) = geometry(kind, avail);
+    // Cover cards pad their art, so the grid reaches out by that much to line the art up with the
+    // page title while the hover highlight keeps its margin.
+    let outset = match kind {
+        ComicsType::Cover => PAD_COVER,
+        ComicsType::Detail => 0.0,
+    };
+    let (cols, col_w, gap_x, gap_y) = geometry(kind, avail + outset * 2.0);
     let total = visible.len();
     let rows = total.div_ceil(cols);
     let row_flags = {
@@ -199,12 +247,13 @@ pub fn items_grid<V: EventEmitter<Navigate> + 'static>(
         }
     };
     scroll.sync(rows, shape);
+    let state = scroll.state.clone();
 
     let stores = stores.clone();
-    list(
-        scroll.state.clone(),
-        cx.processor(move |_this, row: usize, _window, cx| {
-            use gpui::{ParentElement as _, Styled as _};
+    let scroll = scroll.clone();
+    let list = list(
+        state,
+        cx.processor(move |_this, row: usize, window, cx| {
             let env = CardEnv {
                 stores: stores.clone(),
                 kind,
@@ -224,13 +273,22 @@ pub fn items_grid<V: EventEmitter<Navigate> + 'static>(
                             }
                             None => Some(crate::state::thumbnails::Thumb::Missing),
                         };
-                        return bookmark_card(b, thumb, &stores, col_w, cx);
+                        let focus =
+                            scroll.card_focus(format!("bookmark-{}", b.key), false, window, cx);
+                        if focus.keyboard_within {
+                            scroll.follow_focus(row, rows, window);
+                        }
+                        return bookmark_card(b, thumb, &stores, col_w, &focus, cx);
                     }
                     GridCell::Item(ix) => ix,
                 };
                 let item = &items[ix];
+                let focus = scroll.card_focus(format!("item-{}", item.uid), true, window, cx);
+                if focus.keyboard_within {
+                    scroll.follow_focus(row, rows, window);
+                }
                 if item.did {
-                    return folder_card(item, kind, &stores, col_w, drag_move, cx);
+                    return folder_card(item, kind, &stores, col_w, drag_move, &focus, cx);
                 }
                 stores.thumbs.update(cx, |t, cx| t.ensure(&item.uid, cx));
                 stores.identify.update(cx, |s, cx| s.ensure(item, cx));
@@ -243,9 +301,19 @@ pub fn items_grid<V: EventEmitter<Navigate> + 'static>(
                     .cloned()
                     .unwrap_or_default();
                 let fresh = stores.thumbs.read(cx).is_fresh(&item.uid);
-                comic_card(item, &info, thumb, cache, &env, col_w, fresh, cx)
+                comic_card(
+                    item,
+                    &info,
+                    thumb,
+                    cache,
+                    &env,
+                    col_w,
+                    fresh,
+                    Some(&focus),
+                    cx,
+                )
             });
-            gpui::div()
+            div()
                 .flex()
                 .items_start()
                 .gap(px(gap_x))
@@ -255,8 +323,12 @@ pub fn items_grid<V: EventEmitter<Navigate> + 'static>(
                 .into_any_element()
         }),
     )
-    .size_full()
-    .into_any_element()
+    .size_full();
+    div()
+        .h_full()
+        .mx(px(-outset))
+        .child(list)
+        .into_any_element()
 }
 
 #[cfg(test)]

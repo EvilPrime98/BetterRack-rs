@@ -222,7 +222,7 @@ impl Sidebar {
                             theme::text_muted()
                         })
                         .when(selected, |s| s.bg(rgba(0xffffff1a)))
-                        .when(!selected, |s| s.hover(|s| s.bg(rgba(0xffffff0f))))
+                        .when(!selected, |s| s.hover(|s| s.bg(theme::wash())))
                         .on_click(cx.listener(move |this, _, _, cx| this.set_structure(value, cx)))
                         .child(label)
                 }),
@@ -275,7 +275,7 @@ fn item(id: impl Into<ElementId>, glyph: Icon, active: bool) -> gpui::Stateful<g
             s.bg(rgba(0x34c3d11f))
                 .font_weight(gpui::FontWeight::SEMIBOLD)
         })
-        .when(!active, |s| s.hover(|s| s.bg(rgba(0xffffff0f))))
+        .when(!active, |s| s.hover(|s| s.bg(theme::wash())))
         .child(icon(glyph, px(16.0)).text_color(tone))
 }
 
@@ -416,7 +416,7 @@ impl Render for Sidebar {
                         .text_color(if busy { theme::accent() } else { rgb(0xc7c7c7) })
                         .when(!busy, |s| {
                             s.cursor_pointer()
-                                .hover(|s| s.bg(rgba(0xffffff0f)).text_color(theme::text()))
+                                .hover(|s| s.bg(theme::wash()).text_color(theme::text()))
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.stores
                                         .library
@@ -431,7 +431,7 @@ impl Render for Sidebar {
             div()
                 .p(px(16.0))
                 .text_size(px(13.0))
-                .text_color(rgb(0x9a9a9a))
+                .text_color(theme::text_subtle())
                 .text_center()
                 .child(if loading {
                     "Loading Library…"
@@ -561,7 +561,7 @@ impl Render for Sidebar {
                             .p(px(8.0))
                             .rounded(px(6.0))
                             .cursor_pointer()
-                            .hover(|s| s.bg(rgba(0xffffff0f)))
+                            .hover(|s| s.bg(theme::wash()))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.stores.prefs.update(cx, |p, cx| {
                                     p.update(cx, |p| p.sidebar_pinned = !p.sidebar_pinned)

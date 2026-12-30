@@ -64,7 +64,7 @@ impl Render for TabBar {
                 } else {
                     theme::text_muted()
                 })
-                .hover(|s| s.bg(gpui::rgba(0xffffff0f)))
+                .hover(|s| s.bg(theme::wash()))
                 .on_click(cx.listener(move |_, _, _, cx| cx.emit(TabEvent::Open(i))))
                 .child(div().min_w_0().truncate().child(title))
                 .child(

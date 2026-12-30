@@ -13,6 +13,7 @@ import { useComicCacheStore } from '@/stores/comicCache.store';
 import { ArrowLeftIcon } from '@/icons/arrow-left.icon';
 import { ItemCounter } from '@/components/item-counter/item-counter';
 import { StateFilter } from '@/components/state-filter/state-filter';
+import { EmptyNote, FilteredOutNote } from '@/components/empty-note/empty-note';
 import { LayoutSelector } from '@/components/layout/layout-selector';
 
 export function SearchPage({ search }: { search: string }) {
@@ -85,7 +86,11 @@ export function SearchPage({ search }: { search: string }) {
                 </header>
 
                 {visibleCount === 0 ? (
-                    <p className={styles.empty}>No items to show.</p>
+                    items.length > 0 ? (
+                        <FilteredOutNote className={styles.empty} />
+                    ) : (
+                        <EmptyNote className={styles.empty}>No items match your search.</EmptyNote>
+                    )
                 ) : (
                     <section
                         className={[

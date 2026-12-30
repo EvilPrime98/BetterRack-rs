@@ -198,7 +198,7 @@ impl PullListPage {
 fn note(text: &'static str) -> gpui::Div {
     div()
         .text_size(px(13.0))
-        .text_color(rgb(0x808080))
+        .text_color(theme::text_subtle())
         .child(text)
 }
 
@@ -280,7 +280,7 @@ impl Render for PullListPage {
             .pt(px(24.0))
             .child(
                 div()
-                    .text_size(px(20.0))
+                    .text_size(px(theme::TITLE_SIZE))
                     .font_weight(gpui::FontWeight::SEMIBOLD)
                     .text_color(rgb(0xf2f2f2))
                     .child("Pull list"),

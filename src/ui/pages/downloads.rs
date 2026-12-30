@@ -79,7 +79,7 @@ impl Render for DownloadsPage {
             } else {
                 "Loading downloads…".to_string()
             };
-            note(text).into_any_element()
+            note(text, None).into_any_element()
         } else {
             let rows = jobs.iter().map(|job| {
                 let retry_id = job.job_id.clone();
@@ -274,7 +274,11 @@ fn job_row(
                 div()
                     .truncate()
                     .text_size(px(12.0))
-                    .text_color(if failed { rgb(0xf2a1a1) } else { rgb(0x9a9a9a) })
+                    .text_color(if failed {
+                        rgb(0xf2a1a1)
+                    } else {
+                        theme::text_subtle()
+                    })
                     .child(detail),
             )
         })

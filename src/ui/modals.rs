@@ -958,6 +958,7 @@ impl ModalHost {
             )
             .opacity(0.4)
             .cursor_default()
+            .tab_stop(false)
             .into_any_element(),
         };
         let body = match comic {
@@ -1087,7 +1088,7 @@ impl Render for ModalHost {
                     .child(
                         div()
                             .text_size(px(13.0))
-                            .text_color(rgb(0x9a9a9a))
+                            .text_color(theme::text_subtle())
                             .child("Enter the address of the BetterRack server on your network."),
                     )
                     .child(Self::field(url))
@@ -1215,7 +1216,7 @@ impl Render for ModalHost {
                                     .cursor_pointer()
                                     .text_size(px(13.0))
                                     .text_color(rgb(0xe6e6e6))
-                                    .hover(|s| s.bg(gpui::rgba(0xffffff0f)))
+                                    .hover(|s| s.bg(theme::wash()))
                                     .on_click(cx.listener(move |this, _, _, cx| {
                                         this.pick_folder(target.clone(), cx)
                                     }))
@@ -1249,10 +1250,12 @@ impl Render for ModalHost {
                             })),
                     )
                     .child(list)
-                    .children(
-                        empty_note
-                            .map(|n| div().text_size(px(13.0)).text_color(rgb(0x9a9a9a)).child(n)),
-                    )
+                    .children(empty_note.map(|n| {
+                        div()
+                            .text_size(px(13.0))
+                            .text_color(theme::text_subtle())
+                            .child(n)
+                    }))
                     .into_any_element()
             }
             Modal::LinkPicker { title, links, .. } => {
@@ -1273,7 +1276,7 @@ impl Render for ModalHost {
                                 .cursor_pointer()
                                 .text_size(px(13.0))
                                 .text_color(rgb(0xe0e0e0))
-                                .hover(|s| s.bg(gpui::rgba(0xffffff0f)))
+                                .hover(|s| s.bg(theme::wash()))
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     this.pick_link(picked.clone(), cx)
                                 }))
@@ -1373,7 +1376,7 @@ impl Render for ModalHost {
                                     .text_size(px(13.0))
                                     .text_color(rgb(0xe0e0e0))
                                     .when(is_default, |s| s.bg(gpui::rgba(0x34c3d114)))
-                                    .hover(|s| s.bg(gpui::rgba(0xffffff0f)))
+                                    .hover(|s| s.bg(theme::wash()))
                                     .on_click(cx.listener(move |this, _, _, cx| {
                                         this.pick_dir(chosen.clone(), cx)
                                     }))
@@ -1503,7 +1506,7 @@ impl Render for ModalHost {
                                 .p(px(8.0))
                                 .rounded(px(8.0))
                                 .cursor_pointer()
-                                .hover(|s| s.bg(gpui::rgba(0xffffff0f)))
+                                .hover(|s| s.bg(theme::wash()))
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     this.pick_comic(picked.clone(), cx)
                                 }))
@@ -1586,10 +1589,10 @@ impl Render for ModalHost {
                                 .text_color(if active {
                                     theme::accent()
                                 } else {
-                                    rgb(0x9a9a9a).into()
+                                    theme::text_subtle().into()
                                 })
                                 .when(active, |s| s.bg(gpui::rgba(0xffffff14)))
-                                .hover(|s| s.bg(gpui::rgba(0xffffff0f)))
+                                .hover(|s| s.bg(theme::wash()))
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     this.set_identify_tab(source, cx)
                                 }))

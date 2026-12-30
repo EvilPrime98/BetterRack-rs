@@ -498,7 +498,7 @@ impl SettingsPage {
     fn hint(text: &'static str) -> gpui::Div {
         div()
             .text_size(px(12.0))
-            .text_color(rgb(0x9a9a9a))
+            .text_color(theme::text_subtle())
             .child(text)
     }
 
@@ -612,7 +612,7 @@ impl Render for SettingsPage {
             .child(
                 div()
                     .text_size(px(12.0))
-                    .text_color(rgb(0x9a9a9a))
+                    .text_color(theme::text_subtle())
                     .child(if remote { "Remote server" } else { "Local server started by BetterRack" }),
             )
             .child(
@@ -755,7 +755,7 @@ impl Render for SettingsPage {
             vec![
                 div()
                     .text_size(px(13.0))
-                    .text_color(rgb(0x9a9a9a))
+                    .text_color(theme::text_subtle())
                     .child("No library folders configured yet.")
                     .into_any_element(),
             ]
@@ -906,7 +906,7 @@ impl Render for SettingsPage {
                     .text_color(if self.metron.paused.is_some() {
                         theme::error()
                     } else {
-                        rgb(0x9a9a9a).into()
+                        theme::text_subtle().into()
                     })
                     .child(key_note),
             );
@@ -1028,7 +1028,7 @@ impl Render for SettingsPage {
             .border_color(theme::border_subtle())
             .child(
                 div()
-                    .text_size(px(18.0))
+                    .text_size(px(theme::TITLE_SIZE))
                     .font_weight(gpui::FontWeight::SEMIBOLD)
                     .child("Settings"),
             )
