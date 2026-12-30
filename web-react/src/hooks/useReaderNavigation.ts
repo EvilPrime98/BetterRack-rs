@@ -1,12 +1,36 @@
 import { useCallback, useEffect } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { matchPath, useLocation, useNavigate } from 'react-router-dom';
+
+const NON_LIBRARY_PATHS = ['/settings', '/store/*', '/filters', '/new', '/reading', '/oracle'];
+
+let lastPageOutsideReader: { idx: number; isLibrary: boolean } | undefined;
+
+export function useTrackReaderOrigin() {
+    const { pathname, search } = useLocation();
+
+    useEffect(() => {
+        if (matchPath('/:uid/reader', pathname)) return;
+        lastPageOutsideReader = {
+            idx: window.history.state?.idx ?? 0,
+            isLibrary:
+                !new URLSearchParams(search).get('search') &&
+                !NON_LIBRARY_PATHS.some((path) => matchPath(path, pathname)),
+        };
+    }, [pathname, search]);
+}
 
 export function useReaderNavigation() {
     const navigate = useNavigate();
 
     const goBack = useCallback(() => {
-        if (window.history.length > 1) window.history.back();
-        else navigate('/');
+        const delta = lastPageOutsideReader
+            ? lastPageOutsideReader.idx - window.history.state?.idx
+            : 0;
+        if (!(delta < 0)) return void navigate('/');
+        if (!lastPageOutsideReader?.isLibrary) {
+            window.addEventListener('popstate', () => navigate('/'), { once: true });
+        }
+        window.history.go(delta);
     }, [navigate]);
 
     useEffect(() => {

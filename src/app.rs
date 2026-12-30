@@ -13,7 +13,7 @@ use crate::api::ApiClient;
 use crate::model::IdentifySource;
 use crate::platform::server_process::{self, Launch, ServerProcess};
 use crate::platform::{close_guard, logging, server_config, update_check, webview};
-use crate::route::{GoBack, History, Navigate, OpenFile, Route, window_title};
+use crate::route::{BackToLibrary, GoBack, History, Navigate, OpenFile, Route, window_title};
 use crate::runtime;
 use crate::state::Stores;
 use crate::state::reader_images::ReaderSource;
@@ -536,6 +536,11 @@ impl AppRoot {
         self.route_changed(window, cx);
     }
 
+    fn back_to_library(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.history.back_to_library();
+        self.route_changed(window, cx);
+    }
+
     pub fn go_forward(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.history.forward();
         self.route_changed(window, cx);
@@ -595,7 +600,7 @@ impl AppRoot {
                 self._page_subs.push(cx.subscribe_in(
                     &page,
                     window,
-                    |this, _, _: &GoBack, window, cx| this.go_back(window, cx),
+                    |this, _, _: &BackToLibrary, window, cx| this.back_to_library(window, cx),
                 ));
                 Page::Reader(page)
             }
