@@ -133,6 +133,20 @@ impl History {
             self.push(Route::home());
         }
     }
+
+    pub fn back_to_library(&mut self) {
+        while matches!(
+            self.current(),
+            Route::Reader { .. } | Route::LocalReader { .. }
+        ) {
+            if !self.back() {
+                break;
+            }
+        }
+        if !matches!(self.current(), Route::Library { search: None, .. }) {
+            self.push(Route::home());
+        }
+    }
 }
 
 /// Emitted by pages and the sidebar; `AppRoot` subscribes and pushes the route.
@@ -140,6 +154,8 @@ pub struct Navigate(pub Route);
 
 /// `history.back()` with fallback to `/`.
 pub struct GoBack;
+
+pub struct BackToLibrary;
 
 /// Emitted by the sidebar: ask `AppRoot` to show the "Open file…" dialog.
 pub struct OpenFile;
@@ -182,5 +198,63 @@ mod tests {
         h.push(Route::Recent);
         h.back_or_home();
         assert_eq!(h.current(), &Route::home());
+    }
+
+    fn issue(uid: &str) -> Route {
+        Route::Reader { uid: uid.into() }
+    }
+
+    fn folder() -> Route {
+        Route::Library {
+            uid: Some("folder".into()),
+            search: None,
+        }
+    }
+
+    fn history(routes: impl IntoIterator<Item = Route>) -> History {
+        let mut h = History::default();
+        for route in routes {
+            h.push(route);
+        }
+        h
+    }
+
+    #[test]
+    fn back_to_library_skips_every_issue_read() {
+        let mut h = history([folder(), issue("1"), issue("2"), issue("3")]);
+        h.back_to_library();
+        assert_eq!(h.current(), &folder());
+        assert!(h.back());
+        assert_eq!(h.current(), &Route::home());
+    }
+
+    #[test]
+    fn back_to_library_goes_home_from_a_list_page() {
+        let mut h = history([Route::Recent, issue("1"), issue("2")]);
+        h.back_to_library();
+        assert_eq!(h.current(), &Route::home());
+        assert!(h.back());
+        assert_eq!(h.current(), &Route::Recent);
+    }
+
+    #[test]
+    fn back_to_library_does_not_land_on_search() {
+        let search = Route::Library {
+            uid: None,
+            search: Some("x".into()),
+        };
+        let mut h = history([search, issue("1")]);
+        h.back_to_library();
+        assert_eq!(h.current(), &Route::home());
+    }
+
+    #[test]
+    fn back_to_library_skips_local_files() {
+        let file = Route::LocalReader {
+            path: "a.cbz".into(),
+        };
+        let mut h = history([folder(), file.clone(), issue("1"), file]);
+        h.back_to_library();
+        assert_eq!(h.current(), &folder());
     }
 }

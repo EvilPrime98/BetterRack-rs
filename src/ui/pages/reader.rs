@@ -21,7 +21,7 @@ use gpui::{
 
 use crate::api::ApiClient;
 use crate::model::{Bookmark, LibraryEntry, ReadingMode};
-use crate::route::{GoBack, Navigate, Route};
+use crate::route::{BackToLibrary, Navigate, Route};
 use crate::runtime;
 use crate::state::Stores;
 use crate::state::local_progress;
@@ -259,7 +259,7 @@ pub struct ReaderPage {
 }
 
 impl EventEmitter<Navigate> for ReaderPage {}
-impl EventEmitter<GoBack> for ReaderPage {}
+impl EventEmitter<BackToLibrary> for ReaderPage {}
 
 impl ReaderPage {
     pub fn new(
@@ -964,7 +964,7 @@ impl ReaderPage {
                 self.bookmarks_open = false;
                 cx.notify();
             }
-            "escape" => cx.emit(GoBack),
+            "escape" => cx.emit(BackToLibrary),
             "pagedown" => self.scroll_smooth(page_px, cx),
             "space" if m.shift => self.scroll_smooth(-page_px, cx),
             "space" => self.scroll_smooth(page_px, cx),
@@ -1048,7 +1048,7 @@ impl ReaderPage {
             .gap(px(4.0))
             .child(
                 tool_button("reader-back")
-                    .on_click(cx.listener(|_, _, _, cx| cx.emit(GoBack)))
+                    .on_click(cx.listener(|_, _, _, cx| cx.emit(BackToLibrary)))
                     .child(icon(Icon::ArrowLeft, px(16.0)).text_color(theme::text()))
                     .child("Library"),
             )
