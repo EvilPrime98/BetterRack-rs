@@ -22,6 +22,7 @@ import { FilterPage } from '@/pages/filtered-page';
 import { RecentPage } from '@/pages/recent-page';
 import { ReadingPage } from '@/pages/reading-page';
 import { OraclePage } from '@/pages/oracle.page';
+import { useTrackReaderOrigin } from '@/hooks/useReaderNavigation';
 
 function ReaderRoute() {
     const { uid } = useParams<{ uid: string }>();
@@ -31,6 +32,7 @@ function ReaderRoute() {
 export function App() {
     const { isLoading, setIsLoading } = useAppContext();
     const identifyProgress = useLibraryStore((s) => s.identifyProgress);
+    useTrackReaderOrigin();
 
     const loaderMessage = identifyProgress
         ? `Identifying library${identifyProgress.total ? ` ${identifyProgress.done}/${identifyProgress.total}` : '…'}`
