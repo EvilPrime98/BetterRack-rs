@@ -5,6 +5,9 @@ import { useConfirmModalStore } from '@/stores/confirmModal.store';
 import { useLibraryStore } from '@/stores/library.store';
 
 export function FolderCardActions({ uid, title }: { uid: string; title: string }) {
+    // Series view's folders are virtual groups, which cannot be moved.
+    const canMove = useLibraryStore((s) => s.structure === 'folders');
+
     const onDeleteClick = async (e: React.MouseEvent) => {
         e.stopPropagation();
         e.preventDefault();
@@ -19,7 +22,7 @@ export function FolderCardActions({ uid, title }: { uid: string; title: string }
 
     return (
         <div className={styles.folderActions}>
-            <MoveFileButton uid={uid} name={title} />
+            {canMove && <MoveFileButton uid={uid} name={title} />}
             <button
                 type="button"
                 className={[styles.folderActionButton, styles.folderDeleteButton].join(' ')}
