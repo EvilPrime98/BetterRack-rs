@@ -64,6 +64,22 @@ pub fn folder_card<V: EventEmitter<Navigate> + 'static>(
         IconTone::Danger,
         delete,
     );
+    // `drag_move` is off where folders are virtual series groups, which cannot be moved.
+    let move_button = drag_move.then(|| {
+        let uid = uid.clone();
+        icon_button(
+            format!("folder-move-{uid}"),
+            Icon::Folder,
+            IconTone::Plain,
+            move |cx| crate::ui::modals::open_move_file(cx, uid.clone()),
+        )
+    });
+    let actions = div()
+        .flex()
+        .flex_none()
+        .gap(px(5.0))
+        .children(move_button)
+        .child(delete_button);
 
     let group: SharedString = format!("folder-{uid}").into();
 
@@ -124,7 +140,7 @@ pub fn folder_card<V: EventEmitter<Navigate> + 'static>(
                                     .child(capitalize_words(&item.name)),
                             ),
                     )
-                    .child(delete_button)
+                    .child(actions)
                     .child(icon(Icon::ChevronRight, px(14.0)).text_color(rgb(0x666666)))
                     .when(drag_move, |card| {
                         drop_target(draggable(card, item, None), &uid, stores)
@@ -187,7 +203,7 @@ pub fn folder_card<V: EventEmitter<Navigate> + 'static>(
                                 .right(px(6.0))
                                 .opacity(if focus.keyboard_within { 1.0 } else { 0.0 })
                                 .group_hover(group, |s| s.opacity(1.0))
-                                .child(delete_button),
+                                .child(actions),
                         ),
                 )
                 .when(drag_move, |card| {
