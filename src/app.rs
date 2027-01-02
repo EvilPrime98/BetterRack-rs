@@ -991,7 +991,8 @@ impl Render for AppRoot {
                         )
                     }),
             )
-            .child(self.toasts.clone())
+            // Above the dialogs and the sidebar overlay (priority 10), so a message is never dimmed.
+            .child(deferred(self.toasts.clone()).with_priority(20))
             .child(self.modals.clone())
             .child(self.confirm.clone())
             .when(self.boot.loader_up() && !failed, |s| {
